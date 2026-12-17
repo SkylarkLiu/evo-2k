@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from typing import Any
@@ -716,6 +717,7 @@ def evaluate_availability(
     injury_detail: str = "",
     injury_side: str = "",
     injury_return_date: str = "",
+    injury_long_comment: str = "",
     is_b2b: bool = False,
     game_date: str = "",
 ) -> tuple[str, bool, str, float]:
@@ -812,10 +814,39 @@ def evaluate_availability(
             is_b2b=is_b2b,
         )
         if tier == "high_risk":
-            return "QUESTIONABLE", True, "", float(pol.get("gtd_high_risk_prob", 0.55))
-        if tier == "mild":
-            return "QUESTIONABLE", True, "", float(pol.get("gtd_mild_prob", 0.84))
-        return "QUESTIONABLE", True, "", float(pol.get("questionable_risk_factor", 0.78))
+            base_prob = float(pol.get("gtd_high_risk_prob", 0.55))
+        elif tier == "mild":
+            base_prob = float(pol.get("gtd_mild_prob", 0.84))
+        else:
+            base_prob = float(pol.get("questionable_risk_factor", 0.78))
+
+        # 分层校准（基于 NBA 官方伤病报告大样本：超巨/完整训练复出远高于普通角色球员 35%~48% 实际出战率）
+        comment_blob = f"{lower_comment} {(injury_long_comment or '').strip().lower()}"
+        full_practice_return = (
+            "full practice" in comment_blob
+            or "full participant" in comment_blob
+            or "ready to return" in comment_blob
+            or "targeting a return" in comment_blob
+            or "expected to return" in comment_blob
+            or "trending in the right direction" in comment_blob
+        )
+        missed_practice = bool(
+            re.search(
+                r"\b(?:did not practice|did not participate|(?:missed|missing)\s+(?:[\w'’-]+\s+){0,2}practice)\b",
+                comment_blob,
+            )
+        )
+        if full_practice_return and not missed_practice:
+            prob = max(base_prob, 0.70 if is_b2b else 0.78)
+        elif l10_avg_power > 0 and l10_avg_power < 30.0:
+            # 非超巨/普通角色球员 GTD（无完整训练复出信号）：压回 NBA 真实出战率区间（轻度~59%、中性~48%、高风险~36%）
+            role_scale = 0.70 if tier == "mild" else (0.65 if tier == "high_risk" else 0.62)
+            prob = round(base_prob * role_scale, 3)
+            if missed_practice:
+                prob = round(max(0.20, prob * 0.80), 3)
+        else:
+            prob = round(max(0.25, base_prob * 0.80), 3) if missed_practice else base_prob
+        return "QUESTIONABLE", True, "", prob
 
     # 5. 无常规赛出场记录或纯边缘饮水机
     if l10_games <= 0:
@@ -1216,6 +1247,7 @@ def build_strategy_candidates(
             injury_detail=inj_detail,
             injury_side=inj_side,
             injury_return_date=inj_return_date,
+            injury_long_comment=str(rp.get("injury_long_comment") or ""),
             is_b2b=is_b2b_flag,
             game_date=game_date_bjt,
         )

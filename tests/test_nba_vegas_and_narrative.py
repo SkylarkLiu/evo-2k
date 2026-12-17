@@ -649,6 +649,40 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
         self.assertIn("拉巴伦·菲隆缺席赛前训练，出战存疑", pre["text"])
         self.assertIn("大概率复出", pre["tags"])
 
+    def test_tiered_gtd_star_and_full_practice_vs_role_player(self):
+        from src.nba_rules import evaluate_availability
+        # 1. 超巨 GTD (L10 >= 30) 保持原档位（轻度 0.84 / 中性 0.78 / 高风险 0.55）
+        _, _, _, p_star = evaluate_availability(
+            "Day-To-Day", "Doncic (calf) is questionable.", 10, 5, 35.0,
+            l10_avg_power=56.0, injury_type="Calf",
+        )
+        self.assertAlmostEqual(p_star, 0.55)
+        # 2. 非超巨但长评明确完整训练复出（如 6,300 杰伦·布朗）-> 提升至 0.78 保住复出红利
+        _, _, _, p_ret = evaluate_availability(
+            "Out", "Brown (hamstring) is listed as questionable.", 2, 0, 30.0,
+            l10_avg_power=24.0, injury_type="Hamstring",
+            injury_long_comment="Brown went through a full practice on Wednesday and is ready to return Thursday.",
+        )
+        self.assertAlmostEqual(p_ret, 0.78)
+        # 3. 普通非超巨 GTD（无完整训练信号）-> 压回 NBA 真实角色球员出战率（轻度~0.588，中性~0.484，高风险~0.358）
+        _, _, _, p_role_mild = evaluate_availability(
+            "Day-To-Day", "Shannon (wrist) is questionable.", 10, 5, 24.0,
+            l10_avg_power=23.9, injury_type="Wrist",
+        )
+        _, _, _, p_role_high = evaluate_availability(
+            "Day-To-Day", "Beringer (knee) is questionable.", 10, 5, 22.0,
+            l10_avg_power=18.9, injury_type="Knee", injury_detail="Sprain",
+        )
+        self.assertAlmostEqual(p_role_mild, 0.588)
+        self.assertAlmostEqual(p_role_high, 0.358)
+        # 4. 缺席训练的非超巨 GTD -> 进一步折减
+        _, _, _, p_missed = evaluate_availability(
+            "Day-To-Day", "Philon (illness) is questionable.", 10, 5, 22.0,
+            l10_avg_power=18.0, injury_type="Illness",
+            injury_long_comment="After missing Wednesday's practice, Philon is questionable.",
+        )
+        self.assertLess(p_missed, 0.40)
+
 
 if __name__ == "__main__":
     unittest.main()
