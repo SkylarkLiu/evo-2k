@@ -14,6 +14,7 @@ from . import nba_hupu_api as api
 from .nba_data import BJT
 from .nba_hupu_card import card_payload, render_cards
 from .nba_names import get_player_cn_name
+from .nba_rules import punt_slot_warning
 from .paths import get_data_dir
 
 
@@ -68,9 +69,12 @@ def build_prediction_post(day: str, games: list[dict]) -> dict:
                     incomplete.append(matchup)
             display_label = str(lu.get("share_label") or lu.get("label") or "推荐版")
             card_lu = {**lu, "label": display_label}
+            punt_warn = punt_slot_warning(slots)
             lines = [f"〔{display_label}〕" + "｜".join(names),
-                     f"总工资 {lu['total_salary']:,} · 预计战力 {lu['total_expected_power']:.2f}",
-                     "推荐理由", reason or "暂无推荐理由"]
+                     f"总工资 {lu['total_salary']:,} · 预计战力 {lu['total_expected_power']:.2f}"]
+            if punt_warn and "空气位" not in reason:
+                lines.append(f"⚠ {punt_warn}")
+            lines.extend(["推荐理由", reason or "暂无推荐理由"])
             if heading:
                 lines = [heading, "", *lines]
                 heading = ""

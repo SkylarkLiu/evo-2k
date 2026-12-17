@@ -695,6 +695,47 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
         self.assertTrue(ok_bruise)
         self.assertAlmostEqual(p_bruise, 0.84)
 
+    def test_punt_slot_warning_helper_and_hupu_text(self):
+        from src.nba_rules import punt_slot_warning
+        from src.nba_hupu import build_prediction_post
+
+        punt_slots = [
+            {"name_cn": "扬尼斯·安特托昆博", "is_captain": True, "play_probability": 1.0, "expected_power": 51.7},
+            {"name_cn": "蒂姆·哈达威", "is_captain": False, "play_probability": 0.217, "expected_power": 0.9},
+            {"name_cn": "塞德里克·考沃德", "is_captain": False, "play_probability": 1.0, "expected_power": 45.4},
+            {"name_cn": "杰拉米·格兰特", "is_captain": False, "play_probability": 1.0, "expected_power": 15.6},
+            {"name_cn": "扎克·埃迪", "is_captain": False, "play_probability": 1.0, "expected_power": 22.3},
+        ]
+        warn = punt_slot_warning(punt_slots)
+        self.assertIn("蒂姆·哈达威", warn)
+        self.assertIn("空气位", warn)
+
+        clean_slots = [dict(s, play_probability=0.95, expected_power=12.0) for s in punt_slots]
+        self.assertEqual(punt_slot_warning(clean_slots), "")
+
+        game = {
+            "game_key": "MIA@MEM",
+            "away_team": "MIA",
+            "away_cn": "热火",
+            "home_team": "MEM",
+            "home_cn": "灰熊",
+            "tipoff_bjt": "2026-12-17 09:00",
+            "recommendation": {
+                "lineups": [{
+                    "label": "推荐首选 · 最优解",
+                    "slots": punt_slots,
+                    "total_salary": 98400,
+                    "total_expected_power": 161.8,
+                    "captain_name_cn": "扬尼斯·安特托昆博",
+                    "captain_slot": "F1",
+                    "captain_bonus_power": 25.85,
+                    "summary_reason": "• 风险提示：赛前复核伤病。",
+                }],
+            },
+        }
+        post = build_prediction_post("2026-12-17", [game])
+        self.assertIn("含低薪凑帽空气位 蒂姆·哈达威", post["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

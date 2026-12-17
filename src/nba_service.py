@@ -708,6 +708,7 @@ class NbaDailyService:
             lines.extend(["", f"▸ {game['away_cn'] or game['away_team']} @ {game['home_cn'] or game['home_team']}",
                           brief["text"]])
             from .nba_hupu import share_choices
+            from .nba_rules import punt_slot_warning
             for _, lu in share_choices(rec):
                 if lu.get("slots"):
                     tag = str(lu.get("share_label") or "推荐版")
@@ -716,6 +717,9 @@ class NbaDailyService:
                     if lu.get("total_salary") is not None and lu.get("total_expected_power") is not None:
                         note = f" · {lu['strategy_note']}" if tag == "冲榜版" and lu.get("strategy_note") else ""
                         lines.append(f"总工资 {lu['total_salary']:,}，预计战力 {lu['total_expected_power']:.2f}{note}")
+                    punt_warn = punt_slot_warning(lu["slots"])
+                    if punt_warn:
+                        lines.append(f"⚠ 风险提示：{punt_warn}")
         text = "\n".join(lines)
         folder = self.db.db_path.parent / "digests"
         folder.mkdir(parents=True, exist_ok=True)

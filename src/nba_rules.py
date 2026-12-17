@@ -1662,6 +1662,27 @@ def _cn_num_word(n: int) -> str:
     return {1: "一", 2: "两", 3: "三", 4: "四", 5: "五"}.get(n, str(n))
 
 
+def punt_slot_warning(slots: list[Any] | None) -> str:
+    """检测阵容是否包含低薪凑帽“空气位”（play_probability < 0.40 且 expected_power < 4.0），仅做风险提示不改优化结果。"""
+    if not slots:
+        return ""
+    names: list[str] = []
+    for p in slots:
+        if isinstance(p, dict):
+            prob = float(p.get("play_probability") if p.get("play_probability") is not None else 1.0)
+            exp = float(p.get("expected_power") or 0.0)
+            nm = str(p.get("name_cn") or p.get("name") or "")
+        else:
+            prob = float(getattr(p, "play_probability", 1.0))
+            exp = float(getattr(p, "expected_power", 0.0))
+            nm = str(getattr(p, "name_cn", "") or getattr(p, "name", ""))
+        if prob < 0.40 and exp < 4.0 and nm:
+            names.append(nm)
+    if not names:
+        return ""
+    return f"含低薪凑帽空气位 {'、'.join(names)}（出战率低、存在 0 分风险，用于腾出工资帽拉满核心）"
+
+
 def _generate_lineup_reason(
     picks: list[LineupSlotPick],
     captain_player: PlayerCandidate,
@@ -1894,6 +1915,9 @@ def _generate_lineup_reason(
         risks.append(f"{main_team_cn} 防守强硬（场均仅失 {opp_d:.1f} 分，低于联盟均值 {lg_opp_ppg:.1f}），{other_team_cn} 球员转化效率存在波动")
     if main_team_cnt >= 4:
         risks.append(f"{main_team_cnt} 人押注 {main_team_cn} 较吃单队临场手感")
+    punt_warn = punt_slot_warning(picks)
+    if punt_warn:
+        risks.insert(0, punt_warn)
     if has_questionable:
         q_names = "、".join(_fn(p) for p in picks if p.availability == "QUESTIONABLE")
         risks.append(f"含出战成疑球员 {q_names}，临开赛前务必复核伤病报告")

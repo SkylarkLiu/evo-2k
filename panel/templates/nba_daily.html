@@ -18,6 +18,9 @@
       {% if lu.has_questionable %}
         <span class="badge badge-warn">含出战成疑(GTD)球员 · 建议赛前复核</span>
       {% endif %}
+      {% for p in lu.slots if p.play_probability is defined and p.play_probability < 0.40 and (p.expected_power or 0) < 4.0 %}
+        <span class="badge badge-warn">⚠ 含空气凑帽位 {{ p.name_cn }}（存在 0 分风险 · 腾帽拉满核心）</span>
+      {% endfor %}
       {% for p in lu.slots if p.play_probability is defined and (p.play_probability < 0.85 or p.projected_minutes < 10) %}
         <span class="badge badge-warn">{{ p.name_cn }} · 预计出战 {{ '%.0f%%'|format(100*p.play_probability) }} · 期望 {{ '%.1f'|format(p.projected_minutes) }} 分钟</span>
       {% else %}
