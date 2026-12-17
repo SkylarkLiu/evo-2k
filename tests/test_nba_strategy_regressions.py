@@ -274,3 +274,66 @@ class NewStrategyRegressions(TestCase):
         np.testing.assert_allclose(res["quantiles"], expected_q, rtol=1e-12, atol=1e-12)
         for pid, row in zip(selected, res["rows"]):
             self.assertAlmostEqual(row["p90"], float(np.quantile(expected_draws[pid], 0.90)), places=10)
+
+    def test_punt_risk_lambda_penalizes_marginal_punt_but_keeps_high_leverage_punt(self):
+        from src.nba_rules import PlayerCandidate, optimize_game_lineups
+
+        def _mk(pid: str, pos: str, pw: float, sal: int, prob: float = 1.0) -> PlayerCandidate:
+            return PlayerCandidate(
+                player_id=pid,
+                name=f"P{pid}",
+                team="DET",
+                team_cn="活塞",
+                pos_group=pos,
+                roster_pos=pos,
+                eligible_positions=[pos],
+                salary=sal,
+                estimated_salary=sal,
+                salary_source="estimated",
+                l10_games=10,
+                recent_games_14d=5,
+                avg_minutes=30.0 if prob >= 0.6 else 5.0,
+                projected_minutes=30.0 if prob >= 0.6 else 2.0,
+                l10_avg_power=pw,
+                l5_avg_power=pw,
+                expected_power=pw,
+                availability="ACTIVE",
+                is_available=True,
+                exclude_reason="",
+                play_probability=prob,
+                name_cn=f"球员{pid}",
+            )
+
+        # 场景 1：伪空气位（4 打 5 比 5 人全打只多赚 2.0 分，但空气位 p=0.20 需扣 4.0 分风险税 -> λ=1.0 自动切回 5 人全打）
+        cands_marginal = [
+            _mk("c1", "C", 40.0, 30000),
+            _mk("f1", "F", 30.0, 25000),
+            _mk("f2", "F", 25.0, 20000),
+            _mk("g_hi", "G", 27.0, 22000),       # 搭 g_punt: 27 + 1 = 28, sal=25k
+            _mk("g_punt", "G", 1.0, 3000, prob=0.20),
+            _mk("g_ok1", "G", 14.0, 13000),      # 搭 g_ok2: 14 + 12 = 26, sal=25k
+            _mk("g_ok2", "G", 12.0, 12000),
+        ]
+        r0 = optimize_game_lineups(cands_marginal, salary_cap=100000, captain_mult=1.5, punt_risk_lambda=0.0)
+        r1 = optimize_game_lineups(cands_marginal, salary_cap=100000, captain_mult=1.5, punt_risk_lambda=1.0)
+        ids0 = {s["player_id"] for s in r0["lineups"][0]["slots"]}
+        ids1 = {s["player_id"] for s in r1["lineups"][0]["slots"]}
+        self.assertIn("g_punt", ids0)
+        self.assertNotIn("g_punt", ids1)
+        # 展示的 total_expected_power 仍为真实未扣分战力：40*1.5 + 30 + 25 + 14 + 12 = 141.0
+        self.assertAlmostEqual(r1["lineups"][0]["total_expected_power"], 141.0)
+
+        # 场景 2：真·超值杠杆空气位（腾帽多赚 10.0 分 > 4.0 分风险税 -> λ=1.0 照样保留！）
+        cands_high_lev = [
+            _mk("c1", "C", 40.0, 30000),
+            _mk("f1", "F", 30.0, 25000),
+            _mk("f2", "F", 25.0, 20000),
+            _mk("g_hi", "G", 35.0, 22000),       # 搭 g_punt: 35 + 1 = 36 (净赚 +10 > 4)
+            _mk("g_punt", "G", 1.0, 3000, prob=0.20),
+            _mk("g_ok1", "G", 14.0, 13000),
+            _mk("g_ok2", "G", 12.0, 12000),
+        ]
+        r_hi = optimize_game_lineups(cands_high_lev, salary_cap=100000, captain_mult=1.5, punt_risk_lambda=1.0)
+        ids_hi = {s["player_id"] for s in r_hi["lineups"][0]["slots"]}
+        self.assertIn("g_punt", ids_hi)
+        self.assertAlmostEqual(r_hi["lineups"][0]["total_expected_power"], 151.0)

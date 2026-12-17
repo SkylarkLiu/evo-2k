@@ -253,12 +253,21 @@ def evaluate_strategy_on_games(
         if not solve_lineups:
             continue
 
-        rec = optimize_game_lineups(cands, salary_cap=salary_cap, captain_mult=captain_mult, top_k=1)
+        punt_lam = 0.0 if pure_l10_naive else float(
+            (operator_overrides or {}).get(
+                "punt_risk_lambda",
+                resolve_effective_operators(cfg).get("punt_risk_lambda", 0.0),
+            )
+        )
+        rec = optimize_game_lineups(
+            cands, salary_cap=salary_cap, captain_mult=captain_mult, top_k=1, punt_risk_lambda=punt_lam,
+        )
         if lineup_backtest is not None:
             # 不更改旧指标；新三策略共享同一候选池。
             no_gtd = bool((cfg.get("injury_policy") or {}).get("exclude_questionable_default", False))
             styles_rec = optimize_game_lineups(
-                cands, salary_cap=salary_cap, captain_mult=captain_mult, top_k=1, exclude_questionable=True,
+                cands, salary_cap=salary_cap, captain_mult=captain_mult, top_k=1,
+                exclude_questionable=True, punt_risk_lambda=punt_lam,
             ) if no_gtd else {**rec, "lineups": [dict(item) for item in rec["lineups"]]}
             lineup_backtest.add_game(
                 ev_id, styles_rec, cands, nominal_cap, captain_mult, reserve, box_players,

@@ -2019,22 +2019,35 @@ def _build_recommended_lineup(
     )
 
 
-def _prune_dominated_lossless(pool: list[PlayerCandidate], keep_slack: int) -> list[PlayerCandidate]:
+def _punt_penalty(p: PlayerCandidate, punt_risk_lambda: float) -> float:
+    """空气位低出勤软惩罚：仅对 play_probability < 0.60 的槽位扣 λ×(0.60-p)×10，不乘队长倍率。"""
+    if punt_risk_lambda <= 0.0:
+        return 0.0
+    prob = max(0.0, min(1.0, float(p.play_probability)))
+    return punt_risk_lambda * max(0.0, 0.60 - prob) * 10.0
+
+
+def _prune_dominated_lossless(
+    pool: list[PlayerCandidate],
+    keep_slack: int,
+    punt_risk_lambda: float = 0.0,
+) -> list[PlayerCandidate]:
     """100% 无损 Pareto 支配剪枝：仅当同位置至少存在 keep_slack 名其他球员同时满足
-    `salary <= p.salary` 且 `expected_power >= p.expected_power` 时，才安全移除 p。
+    `salary <= p.salary`、`expected_power >= p.expected_power` 且 `eff_power >= p_eff` 时，才安全移除 p。
     对于 5 人阵容求 Top-K，取 keep_slack = 4 + top_k 数学上保证绝不丢失任何合法 Top-K 最优解。
     """
     if len(pool) <= keep_slack:
         return pool
+    eff = [p.expected_power - _punt_penalty(p, punt_risk_lambda) for p in pool]
     kept: list[PlayerCandidate] = []
     for i, p in enumerate(pool):
         dom_cnt = 0
         for j, q in enumerate(pool):
             if i == j:
                 continue
-            if q.salary <= p.salary and q.expected_power >= p.expected_power:
-                # 若完全同薪同分，按索引打破对称避免互相剪枝
-                if q.salary == p.salary and q.expected_power == p.expected_power and j > i:
+            if q.salary <= p.salary and q.expected_power >= p.expected_power and eff[j] >= eff[i]:
+                # 若完全同薪同分同有效分，按索引打破对称避免互相剪枝
+                if q.salary == p.salary and q.expected_power == p.expected_power and eff[j] == eff[i] and j > i:
                     continue
                 dom_cnt += 1
                 if dom_cnt >= keep_slack:
@@ -2050,11 +2063,14 @@ def _solve_exact_top_k(
     captain_mult: float = 1.5,
     top_k: int = 3,
     max_questionable: int | None = None,
+    punt_risk_lambda: float = 0.0,
 ) -> list[tuple[float, dict[str, PlayerCandidate]]]:
     """精确分支定界求解（2 后卫 G1/G2 + 2 前锋 F1/F2 + 1 中锋 C）：
     移除前 16 暴力截断，采用全量 + 无损 Pareto 支配剪枝，保证绝不漏掉底薪黑马最优解。
     当设置 `max_questionable` 时，非成疑与成疑球员分开做 Pareto 剪枝，防止成疑球员支配掉健康替代人选。
+    当设置 `punt_risk_lambda > 0` 时，仅在选人打分中对低出勤空气位施加软惩罚，不修改球员真实 expected_power。
     """
+    lam = max(0.0, float(punt_risk_lambda or 0.0))
     keep_slack = 4 + max(1, int(top_k))
     role_pools: dict[str, list[PlayerCandidate]] = {}
     for role in VALID_ROLES:
@@ -2065,15 +2081,15 @@ def _solve_exact_top_k(
             and role in p.eligible_positions
             and not (p.pos_group == "G" and role != "G")
         ]
-        pool.sort(key=lambda p: (p.expected_power, -p.salary), reverse=True)
+        pool.sort(key=lambda p: (p.expected_power - _punt_penalty(p, lam), p.expected_power, -p.salary), reverse=True)
         if max_questionable is not None:
-            non_q = _prune_dominated_lossless([p for p in pool if p.availability != "QUESTIONABLE"], keep_slack=keep_slack)
-            only_q = _prune_dominated_lossless([p for p in pool if p.availability == "QUESTIONABLE"], keep_slack=keep_slack)
+            non_q = _prune_dominated_lossless([p for p in pool if p.availability != "QUESTIONABLE"], keep_slack=keep_slack, punt_risk_lambda=lam)
+            only_q = _prune_dominated_lossless([p for p in pool if p.availability == "QUESTIONABLE"], keep_slack=keep_slack, punt_risk_lambda=lam)
             merged = non_q + only_q
-            merged.sort(key=lambda p: (p.expected_power, -p.salary), reverse=True)
+            merged.sort(key=lambda p: (p.expected_power - _punt_penalty(p, lam), p.expected_power, -p.salary), reverse=True)
             role_pools[role] = merged
         else:
-            role_pools[role] = _prune_dominated_lossless(pool, keep_slack=keep_slack)
+            role_pools[role] = _prune_dominated_lossless(pool, keep_slack=keep_slack, punt_risk_lambda=lam)
 
     if len(role_pools["G"]) < 2 or len(role_pools["F"]) < 2 or len(role_pools["C"]) < 1:
         return []
@@ -2089,20 +2105,21 @@ def _solve_exact_top_k(
     ordered_slots = ("C", "F1", "F2", "G1", "G2")
     n = len(ordered_slots)
 
+    eff_by_pid = {p.player_id: p.expected_power - _punt_penalty(p, lam) for p in candidates}
     min_sal_suffix = [0] * (n + 1)
     max_pow_suffix = [0.0] * (n + 1)
     max_single_suffix = [0.0] * (n + 1)
     for i in range(n - 1, -1, -1):
         pool = pools[ordered_slots[i]]
         min_sal_suffix[i] = min_sal_suffix[i + 1] + min(p.salary for p in pool)
-        max_pow_suffix[i] = max_pow_suffix[i + 1] + max(p.expected_power for p in pool)
+        max_pow_suffix[i] = max_pow_suffix[i + 1] + max(eff_by_pid[p.player_id] for p in pool)
         max_single_suffix[i] = max(max_single_suffix[i + 1], max(p.expected_power for p in pool))
 
     if min_sal_suffix[0] > salary_cap:
         return []
 
     bonus_mult = captain_mult - 1.0
-    # 遵循官方同分规则：阵容总战力 > 队长战力 > 剩余工资帽（越省越优）
+    # 遵循官方同分规则：阵容评分 > 队长战力 > 剩余工资帽（越省越优）
     best_results: list[tuple[float, float, int, dict[str, PlayerCandidate]]] = []
     seen_player_sets: dict[frozenset[str], float] = {}
     current_choice: dict[str, PlayerCandidate] = {}
@@ -2110,7 +2127,7 @@ def _solve_exact_top_k(
 
     def _threshold() -> float:
         if len(best_results) < top_k:
-            return -1.0
+            return -1e9
         return best_results[-1][0]
 
     def dfs(
@@ -2175,7 +2192,7 @@ def _solve_exact_top_k(
             dfs(
                 idx + 1,
                 next_sal,
-                cur_raw_power + p.expected_power,
+                cur_raw_power + eff_by_pid[p.player_id],
                 p.expected_power if p.expected_power > cur_max_power else cur_max_power,
                 pos_i if slot in ("F1", "G1") else -1,
                 cur_q + is_q,
@@ -2195,6 +2212,7 @@ def optimize_game_lineups(
     team_context: dict[str, dict[str, Any]] | None = None,
     max_questionable: int | None = 1,
     exclude_non_star_gtd: bool = False,
+    punt_risk_lambda: float = 0.0,
 ) -> dict[str, Any]:
     """为单场 NBA 比赛生成最优 Top-K 阵容 + 稳健零伤病风险阵容 + 排除名单。
 
@@ -2234,6 +2252,7 @@ def optimize_game_lineups(
         captain_mult=captain_mult,
         top_k=top_k,
         max_questionable=eff_max_q,
+        punt_risk_lambda=punt_risk_lambda,
     )
     if not raw_top and primary_pool is not active_pool:
         raw_top = _solve_exact_top_k(
@@ -2242,6 +2261,7 @@ def optimize_game_lineups(
             captain_mult=captain_mult,
             top_k=top_k,
             max_questionable=eff_max_q,
+            punt_risk_lambda=punt_risk_lambda,
         )
     if not raw_top and eff_max_q is not None and not exclude_questionable:
         # 原则上最多 1 名成疑；仅在严格无可行解时兜底放开
@@ -2251,6 +2271,7 @@ def optimize_game_lineups(
             captain_mult=captain_mult,
             top_k=top_k,
             max_questionable=None,
+            punt_risk_lambda=punt_risk_lambda,
         )
 
     labels = ["推荐首选 · 最优解", "备选方案 #2", "备选方案 #3", "备选方案 #4", "备选方案 #5"]

@@ -37,6 +37,7 @@ from .nba_matchups import add_matchups
 from .nba_comparison import compare
 from .nba_metrics import performance_rows
 from .nba_diagnostics import analyze, attribution, calibration
+from .nba_operators import resolve_effective_operators
 from .nba_rules import (
     DEFAULT_SALARY_MODEL,
     PlayerCandidate,
@@ -459,6 +460,8 @@ class NbaDailyService:
                 }
         cap = int(rules.get("salary_cap", 100000))
         reserve = int(rules.get("salary_reserve", 0))
+        eff_ops = resolve_effective_operators(conf)
+        punt_lam = float(eff_ops.get("punt_risk_lambda", 0.0))
         result = optimize_game_lineups(
             candidates,
             salary_cap=cap - reserve,
@@ -466,6 +469,7 @@ class NbaDailyService:
             top_k=3,
             exclude_questionable=bool(injury_pol.get("exclude_questionable_default", False)),
             team_context=team_ctx,
+            punt_risk_lambda=punt_lam,
         )
         result["overrides"] = overrides
         eligible = {p["player_id"] for p in result["available_players"]}

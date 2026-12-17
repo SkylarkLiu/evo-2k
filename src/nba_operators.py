@@ -203,6 +203,21 @@ OPERATOR_SPECS: tuple[OperatorSpec, ...] = (
         hard_max=1.0,
         history_verifiable=False,
     ),
+    OperatorSpec(
+        key="punt_risk_lambda",
+        group="rotation",
+        name="空气位低出勤软惩罚系数 λ",
+        desc="综合推荐选人时对出场概率低于 60% 的边缘凑帽位施加软扣分 λ×max(0, 0.60-p)×10（不乘队长倍率、不改动预测战力与模拟），0 表示关闭；两赛季跨季回测最优为 1.0。",
+        kind="float",
+        default=1.0,
+        off_value=0.0,
+        range_min=0.0,
+        range_max=2.0,
+        step=0.5,
+        hard_min=0.0,
+        hard_max=5.0,
+        history_verifiable=True,
+    ),
     # 3. 比赛环境因子
     OperatorSpec(
         key="context_scale",
