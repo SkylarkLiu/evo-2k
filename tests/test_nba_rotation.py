@@ -48,7 +48,7 @@ class RotationTests(unittest.TestCase):
         active = build_strategy_candidates(raw, overrides={"0": {"override_status": "active"}})[0]
         self.assertLess(q.projected_minutes, active.projected_minutes)
         self.assertLessEqual(active.projected_minutes, 24.2)
-        self.assertEqual(q.play_probability, 0.484)  # 新分层：普通角色球员中性 GTD 为 .78 × .62。
+        self.assertEqual(q.play_probability, 0.78)  # 核心球星 (L10>=30) 中性 GTD 保留 0.78。
         self.assertAlmostEqual(q.expected_power / active.expected_power, q.play_probability, places=2)
         self.assertFalse(build_strategy_candidates(raw, exclude_questionable=True)[0].is_available)
         raw[0]["starter"] = True

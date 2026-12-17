@@ -105,7 +105,7 @@ class NewStrategyRegressions(TestCase):
 
     def test_backtests_use_same_window_and_do_not_drop_no_solution_cases(self):
         core = [player(i) for i in range(8)]
-        short = [player(0, injury_status="Questionable"), *[player(i) for i in range(1, 5)]]
+        short = [player(0, injury_status="Questionable", l10_avg_power=35), *[player(i) for i in range(1, 5)]]
         games = [
             {"slate_date": f"2026-12-0{i}", "espn_event_id": str(i), "game_key": f"g{i}", "pregame_players": roster,
              "actual_boxscore": {"completed": True, "players": {p["player_id"]: dict(played=True, actual_power=val, min=30)
