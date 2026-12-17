@@ -686,6 +686,13 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
         )
         self.assertTrue(ok_star_miss)
         self.assertAlmostEqual(p_star_miss, 0.624)
+        # 5. 超巨单纯撞伤/挫伤（如 Calf Bruise / Right Calf Contusion，非背靠背）-> 归为 mild (0.84) 而非拉伤 high_risk (0.55)
+        _, ok_bruise, _, p_bruise = evaluate_availability(
+            "Day-To-Day", "Doncic (calf) is questionable for Wednesday's game.", 10, 5, 36.0,
+            l10_avg_power=56.7, injury_type="Calf", injury_detail="Bruise", is_b2b=False,
+        )
+        self.assertTrue(ok_bruise)
+        self.assertAlmostEqual(p_bruise, 0.84)
 
 
 if __name__ == "__main__":

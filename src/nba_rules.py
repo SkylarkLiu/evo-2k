@@ -673,6 +673,16 @@ def classify_injury_profile(
     detail_cn = _INJURY_DETAIL_CN.get(d, injury_detail.strip() if d else "")
     cn_summary = f"{side_cn}{type_cn}{detail_cn}".strip()
 
+    # 0. 单纯外伤撞击/挫伤（Bruise / Contusion，非拉伤/扭伤/撕裂/骨折/脑震荡且非背靠背）：
+    #    即使部位在 calf/quad/hamstring/hip，也属于轻度硬伤而非软组织拉伤，避免误杀东契奇这类带撞伤出战的超巨。
+    is_contusion_only = (
+        (not is_b2b)
+        and any(w in blob for w in ("contusion", "bruise"))
+        and not any(w in blob for w in ("strain", "sprain", "tear", "fracture", "surgery", "concussion", "spasms"))
+    )
+    if is_contusion_only:
+        return "mild", cn_summary
+
     # 1. 高风险档：下肢软组织拉伤/扭伤、背部、脑震荡、或背靠背叠加伤病管理/下肢不适
     is_soft_tissue = any(k in blob for k in _HIGH_RISK_SOFT_TISSUE)
     is_lower_sprain_strain = any(p in blob for p in ("ankle", "foot", "knee", "toe")) and any(
