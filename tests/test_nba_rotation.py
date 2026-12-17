@@ -42,7 +42,7 @@ class RotationTests(unittest.TestCase):
         self.assertAlmostEqual(sum(p.projected_minutes for p in group), 240)
 
     def test_conflict_return(self):
-        raw = [player(0, injury_status="Out", injury_comment="Listed as questionable", recent_games_14d=0)]
+        raw = [player(0, injury_status="Out", injury_comment="Listed as questionable", recent_games_14d=0, l10_avg_power=35)]
         q = build_strategy_candidates(raw)[0]
         self.assertTrue(q.injury_conflict)
         active = build_strategy_candidates(raw, overrides={"0": {"override_status": "active"}})[0]
@@ -124,7 +124,7 @@ class TestDecisionModel(unittest.TestCase):
         db.get_nba_player_overrides.return_value = {}
         self.service = NbaDailyService(db)
         self.raw = [player(i) for i in range(10)]
-        self.raw[0].update(injury_status="Questionable")
+        self.raw[0].update(injury_status="Questionable", l10_avg_power=35)
         self.rec = self.service.optimize_raw_players(self.raw)
 
     def test_sustained_shift_only(self):

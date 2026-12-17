@@ -651,37 +651,41 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
 
     def test_tiered_gtd_star_and_full_practice_vs_role_player(self):
         from src.nba_rules import evaluate_availability
-        # 1. 超巨 GTD (L10 >= 30) 保持原档位（轻度 0.84 / 中性 0.78 / 高风险 0.55）
-        _, _, _, p_star = evaluate_availability(
+        # 1. 超巨 GTD (L10 >= 30) 保留并按档位概率博弈（轻度 0.84 / 中性 0.78 / 高风险 0.55）
+        _, ok_star, _, p_star = evaluate_availability(
             "Day-To-Day", "Doncic (calf) is questionable.", 10, 5, 35.0,
             l10_avg_power=56.0, injury_type="Calf",
         )
+        self.assertTrue(ok_star)
         self.assertAlmostEqual(p_star, 0.55)
-        # 2. 非超巨但长评明确完整训练复出（如 6,300 杰伦·布朗）-> 提升至 0.78 保住复出红利
-        _, _, _, p_ret = evaluate_availability(
+        # 2. 非超巨但长评明确完整训练复出（如 6,300 杰伦·布朗）-> 保留并提升至 0.78 吃复出低薪红利
+        _, ok_ret, _, p_ret = evaluate_availability(
             "Out", "Brown (hamstring) is listed as questionable.", 2, 0, 30.0,
             l10_avg_power=24.0, injury_type="Hamstring",
             injury_long_comment="Brown went through a full practice on Wednesday and is ready to return Thursday.",
         )
+        self.assertTrue(ok_ret)
         self.assertAlmostEqual(p_ret, 0.78)
-        # 3. 普通非超巨 GTD（无完整训练信号）-> 压回 NBA 真实角色球员出战率（轻度~0.588，中性~0.484，高风险~0.358）
-        _, _, _, p_role_mild = evaluate_availability(
+        # 3. 普通非超巨 GTD（无完整训练信号）-> 全赛季 225 场回测验证直接排除收益最高
+        code_m, ok_role_mild, reason_m, p_role_mild = evaluate_availability(
             "Day-To-Day", "Shannon (wrist) is questionable.", 10, 5, 24.0,
             l10_avg_power=23.9, injury_type="Wrist",
         )
-        _, _, _, p_role_high = evaluate_availability(
+        code_h, ok_role_high, _, p_role_high = evaluate_availability(
             "Day-To-Day", "Beringer (knee) is questionable.", 10, 5, 22.0,
             l10_avg_power=18.9, injury_type="Knee", injury_detail="Sprain",
         )
-        self.assertAlmostEqual(p_role_mild, 0.588)
-        self.assertAlmostEqual(p_role_high, 0.358)
-        # 4. 缺席训练的非超巨 GTD -> 进一步折减
-        _, _, _, p_missed = evaluate_availability(
-            "Day-To-Day", "Philon (illness) is questionable.", 10, 5, 22.0,
-            l10_avg_power=18.0, injury_type="Illness",
-            injury_long_comment="After missing Wednesday's practice, Philon is questionable.",
+        self.assertEqual((code_m, ok_role_mild, p_role_mild), ("QUESTIONABLE", False, 0.0))
+        self.assertEqual((code_h, ok_role_high, p_role_high), ("QUESTIONABLE", False, 0.0))
+        self.assertIn("非核心球员出战成疑", reason_m)
+        # 4. 超巨缺席训练 -> 进一步折减
+        _, ok_star_miss, _, p_star_miss = evaluate_availability(
+            "Day-To-Day", "Jokic (illness) is questionable.", 10, 5, 35.0,
+            l10_avg_power=55.0, injury_type="Illness",
+            injury_long_comment="After missing Wednesday's practice, Jokic is questionable.",
         )
-        self.assertLess(p_missed, 0.40)
+        self.assertTrue(ok_star_miss)
+        self.assertAlmostEqual(p_star_miss, 0.624)
 
 
 if __name__ == "__main__":

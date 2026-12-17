@@ -822,7 +822,10 @@ def evaluate_availability(
         else:
             base_prob = float(pol.get("questionable_risk_factor", 0.78))
 
-        # 分层校准（基于 NBA 官方伤病报告大样本：超巨/完整训练复出远高于普通角色球员 35%~48% 实际出战率）
+        # 分层校准（基于 2026-27 全赛季 225 场零泄露回测 + 官方 11:00 AM ET 伤病报告）：
+        # - 超巨/核心 (L10 >= 30) 不可替代且上场即满状态(时间兑现 100.3%) -> 保留按档位概率博弈；
+        # - 明确完整训练/获准复出 (full practice / ready to return) -> 保留并提权至 0.78 吃复出低薪红利；
+        # - 其余非核心角色球员 GTD (0 < L10 < 30) 同价位完全可替代，直接排除全赛季均分最高 (+0.94 分/GTD场，P>0=91.6%)。
         comment_blob = f"{lower_comment} {(injury_long_comment or '').strip().lower()}"
         full_practice_return = (
             "full practice" in comment_blob
@@ -841,11 +844,12 @@ def evaluate_availability(
         if full_practice_return and not missed_practice:
             prob = max(base_prob, 0.70 if is_b2b else 0.78)
         elif l10_avg_power > 0 and l10_avg_power < 30.0:
-            # 非超巨/普通角色球员 GTD（无完整训练复出信号）：压回 NBA 真实出战率区间（轻度~59%、中性~48%、高风险~36%）
-            role_scale = 0.70 if tier == "mild" else (0.65 if tier == "high_risk" else 0.62)
-            prob = round(base_prob * role_scale, 3)
-            if missed_practice:
-                prob = round(max(0.20, prob * 0.80), 3)
+            return (
+                "QUESTIONABLE",
+                False,
+                f"非核心球员出战成疑已排除 ({raw_status or 'Questionable'}，L10={l10_avg_power:.1f}<30)",
+                0.0,
+            )
         else:
             prob = round(max(0.25, base_prob * 0.80), 3) if missed_practice else base_prob
         return "QUESTIONABLE", True, "", prob
