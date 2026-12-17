@@ -29,7 +29,7 @@ from src.nba_official_client import _build_ssl_context
 from src.storage import Storage
 
 INJURY_PDF_BASE = "https://ak-static.cms.nba.com/referee/injury"
-DEFAULT_SLOTS: tuple[str, ...] = ("11_00AM", "10_00AM", "01_00PM", "05_00PM")
+DEFAULT_SLOTS: tuple[str, ...] = ("11_00AM", "11AM", "10_00AM", "10AM", "01_00PM", "01PM", "05_00PM", "05PM")
 VALID_STATUSES = {"out", "doubtful", "questionable", "probable", "available"}
 
 SCHEMA_SQL = """

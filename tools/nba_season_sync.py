@@ -70,8 +70,11 @@ def _fetch_day_scoreboard(day_et: str, retries: int = 2) -> tuple[list[dict[str,
                     continue
                 away_t = find_team(str(away_c["team"].get("id", ""))) or find_team(away_c["team"].get("abbreviation", ""))
                 home_t = find_team(str(home_c["team"].get("id", ""))) or find_team(home_c["team"].get("abbreviation", ""))
-                away_abbr = away_t["abbr"] if away_t else str(away_c["team"].get("abbreviation", "AWY")).upper()
-                home_abbr = home_t["abbr"] if home_t else str(home_c["team"].get("abbreviation", "HME")).upper()
+                if not away_t or not home_t:
+                    # 排除 ESPN 偶尔误标 season_type=2 的全明星迷你赛/表演赛（如 STARS/STRIPES）
+                    continue
+                away_abbr = away_t["abbr"]
+                home_abbr = home_t["abbr"]
                 tip_utc = str(ev.get("date") or "")
                 tip_bjt = parse_utc_to_bjt(tip_utc)
                 slate_bjt = tip_bjt.strftime("%Y-%m-%d") if tip_bjt else day_et

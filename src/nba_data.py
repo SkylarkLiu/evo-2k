@@ -1184,6 +1184,8 @@ def _parse_boxscore(payload: dict[str, Any], ev_id: str, context: dict[str, Any]
                 ftm, fta = shooting("FT", "FTM-A")
                 players[pid] = {
                     "fgm": fgm, "fga": fga, "fg3a": fg3a, "ftm": ftm, "fta": fta,
+                    "oreb": int(_parse_float(stat("OREB", "OR"))),
+                    "dreb": int(_parse_float(stat("DREB", "DR"))),
                     "pf": int(_parse_float(stat("PF", "FOULS"))),
                     "plus_minus": int(_parse_float(stat("+/-", "PLUS/MINUS", "PLUSMINUS"))),
                     "ejected": str(item.get("ejected")).lower() in ("true", "1"),

@@ -293,6 +293,15 @@ CREATE TABLE IF NOT EXISTS nba_hist_player_stats (
     dd              INTEGER NOT NULL DEFAULT 0,
     td              INTEGER NOT NULL DEFAULT 0,
     actual_power    REAL NOT NULL DEFAULT 0.0,
+    fgm             INTEGER NOT NULL DEFAULT 0,
+    fga             INTEGER NOT NULL DEFAULT 0,
+    fg3a            INTEGER NOT NULL DEFAULT 0,
+    ftm             INTEGER NOT NULL DEFAULT 0,
+    fta             INTEGER NOT NULL DEFAULT 0,
+    oreb            INTEGER NOT NULL DEFAULT 0,
+    dreb            INTEGER NOT NULL DEFAULT 0,
+    pf              INTEGER NOT NULL DEFAULT 0,
+    plus_minus      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (espn_event_id, player_id),
     FOREIGN KEY (espn_event_id) REFERENCES nba_hist_games(espn_event_id) ON DELETE CASCADE
 );
@@ -343,6 +352,10 @@ class Storage:
                                ("vegas_details", "TEXT DEFAULT ''"), ("vegas_provider", "TEXT DEFAULT ''")):
                 if name not in hist_cols:
                     conn.execute(f"ALTER TABLE nba_hist_games ADD COLUMN {name} {decl}")
+            ps_cols = {r["name"] for r in conn.execute("PRAGMA table_info(nba_hist_player_stats)")}
+            for name in ("fgm", "fga", "fg3a", "ftm", "fta", "oreb", "dreb", "pf", "plus_minus"):
+                if name not in ps_cols:
+                    conn.execute(f"ALTER TABLE nba_hist_player_stats ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
             val_cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(nba_validation_dataset)").fetchall()
@@ -1868,6 +1881,15 @@ class Storage:
                         1 if p.get("dd") else 0,
                         1 if p.get("td") else 0,
                         float(p.get("actual_power") or 0.0),
+                        int(p.get("fgm") or 0),
+                        int(p.get("fga") or 0),
+                        int(p.get("fg3a") or 0),
+                        int(p.get("ftm") or 0),
+                        int(p.get("fta") or 0),
+                        int(p.get("oreb") or 0),
+                        int(p.get("dreb") or 0),
+                        int(p.get("pf") or 0),
+                        int(p.get("plus_minus") or 0),
                     )
                 )
             if rows_to_insert:
@@ -1876,8 +1898,9 @@ class Storage:
                     INSERT INTO nba_hist_player_stats (
                         espn_event_id, player_id, player_name, team, position,
                         played, starter, dnp_reason, minutes,
-                        pts, reb, ast, stl, blk, fg3m, tov, dd, td, actual_power
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        pts, reb, ast, stl, blk, fg3m, tov, dd, td, actual_power,
+                        fgm, fga, fg3a, ftm, fta, oreb, dreb, pf, plus_minus
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     rows_to_insert,
                 )
