@@ -221,3 +221,56 @@ class NewStrategyRegressions(TestCase):
         self.assertEqual(review["card_payload"]["slots"][0]["power_label"], "×1.5 赛前估算")
         as_of["available_players"].pop()
         self.assertIsNone(build_match_review_hupu_summary(h, game={"official_pregame": as_of})["score"])
+
+    def test_exclude_questionable_default_does_not_alter_simulation_or_drop_probable(self):
+        from src.nba_rules import optimize_game_lineups
+        raw = [
+            player(0, injury_status="Questionable", l10_avg_power=42.0, avg_minutes=34.0),
+            player(1, injury_status="Day-To-Day", injury_comment="Listed as probable for tonight.", l10_avg_power=32.0, avg_minutes=32.0),
+            *[player(i, avg_minutes=22.0) for i in range(2, 10)],
+        ]
+        scen_off, scen_on = {}, {}
+        cfg_off = {"injury_policy": {"exclude_questionable_default": False}}
+        cfg_on = {"injury_policy": {"exclude_questionable_default": True}}
+        c_off = build_strategy_candidates(raw, cfg=cfg_off, exclude_questionable=False, rotation_scenarios=scen_off)
+        c_on = build_strategy_candidates(raw, cfg=cfg_on, exclude_questionable=True, rotation_scenarios=scen_on)
+
+        # 预测/模拟层逐人核对：概率、预计分钟、期望战力与 2,000 次联合抽样 100% 一致
+        for a, b in zip(c_off, c_on):
+            self.assertEqual((a.is_available, a.play_probability, a.projected_minutes, a.expected_power),
+                             (b.is_available, b.play_probability, b.projected_minutes, b.expected_power))
+        self.assertAlmostEqual(c_on[1].play_probability, 0.92)
+        d_off = joint_draws({p.player_id: p for p in c_off if p.is_available}, rotation_scenarios=scen_off)
+        d_on = joint_draws({p.player_id: p for p in c_on if p.is_available}, rotation_scenarios=scen_on)
+        for pid in d_off:
+            np.testing.assert_array_equal(d_off[pid], d_on[pid])
+
+        # 选人层：exclude_questionable=True 仅过滤真正的 Questionable，不误杀 Probable(0.92)
+        rec_on = optimize_game_lineups(c_on, salary_cap=100000, captain_mult=1.5, exclude_questionable=True)
+        avail_ids = {p["player_id"] for p in rec_on["available_players"]}
+        self.assertNotIn("0", avail_ids)
+        self.assertIn("1", avail_ids)
+
+    def test_diagnostics_analyze_matches_strategy_rotation_scenarios(self):
+        from src.nba_diagnostics import analyze
+        from src.nba_rules import optimize_game_lineups
+        raw = [
+            player(0, injury_status="Questionable", l10_avg_power=42.0, avg_minutes=34.0),
+            *[player(i, avg_minutes=24.0) for i in range(1, 10)],
+        ]
+        scen = {}
+        cands = build_strategy_candidates(raw, rotation_scenarios=scen)
+        rec = optimize_game_lineups(cands, salary_cap=100000, captain_mult=1.5)
+        res = analyze(rec, 1.5, rotation_scenarios=scen)
+        self.assertIsNotNone(res)
+
+        by_id = {p.player_id: p for p in cands if p.is_available}
+        expected_draws = joint_draws(by_id, rotation_scenarios=scen)
+        lu = rec["lineups"][0]
+        selected = [s["player_id"] for s in lu["slots"]]
+        cap_id = next(s["player_id"] for s in lu["slots"] if s["is_captain"])
+        expected_total = sum(expected_draws[i] for i in selected) + 0.5 * expected_draws[cap_id]
+        expected_q = np.quantile(expected_total, [0.1, 0.5, 0.9, 0.95]).tolist()
+        np.testing.assert_allclose(res["quantiles"], expected_q, rtol=1e-12, atol=1e-12)
+        for pid, row in zip(selected, res["rows"]):
+            self.assertAlmostEqual(row["p90"], float(np.quantile(expected_draws[pid], 0.90)), places=10)

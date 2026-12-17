@@ -13,20 +13,43 @@ from .nba_rules import PlayerCandidate, _solve_exact_top_k
 from .nba_strategy import joint_draws
 
 
-def analyze(rec, mult):
+def analyze(rec, mult, rotation_scenarios=None):
     if not rec.get("lineups") or not rec.get("available_players"):
         return None
     lu = rec["lineups"][0]
     ids = {v["player_id"] for v in rec["available_players"]}
     if len(lu["slots"]) != 5 or any(p.get("player_id") not in ids for p in lu["slots"]):
         return None
-    return _stress(
-        json.dumps(rec["available_players"], sort_keys=True),
-        tuple(p["player_id"] for p in lu["slots"]),
-        next(p["player_id"] for p in lu["slots"] if p["is_captain"]),
-        lu["salary_cap"] - rec.get("reserve", 0),
-        mult,
-        json.dumps(rec.get("salary_model_snapshot") or {}, sort_keys=True),
+    payload = json.dumps(rec["available_players"], sort_keys=True)
+    selected = tuple(p["player_id"] for p in lu["slots"])
+    cap_id = next(p["player_id"] for p in lu["slots"] if p["is_captain"])
+    cap = lu["salary_cap"] - rec.get("reserve", 0)
+    salary_json = json.dumps(rec.get("salary_model_snapshot") or {}, sort_keys=True)
+    base_res = _stress(payload, selected, cap_id, cap, mult, salary_json)
+    if not rotation_scenarios:
+        return base_res
+
+    keys = {f.name for f in fields(PlayerCandidate)}
+    pool = [PlayerCandidate(**{k: v for k, v in row.items() if k in keys}) for row in json.loads(payload)]
+    by_id = {p.player_id: p for p in pool}
+    draws = joint_draws(by_id, rotation_scenarios=rotation_scenarios)
+    top = np.maximum.reduce(list(draws.values()))
+    total = sum(draws[i] for i in selected) + (mult - 1) * draws[cap_id]
+    rows = []
+    for pid, row in zip(selected, base_res["rows"]):
+        p = by_id[pid]
+        rows.append(
+            dict(
+                row,
+                top=float(np.mean((draws[pid] == top) & (top > 0))),
+                p90=float(np.quantile(draws[pid], 0.90)),
+                low=float(np.mean(draws[pid] < 0.7 * p.expected_power)),
+            )
+        )
+    return dict(
+        base_res,
+        rows=rows,
+        quantiles=np.quantile(total, [0.1, 0.5, 0.9, 0.95]).tolist(),
     )
 
 

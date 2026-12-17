@@ -257,7 +257,26 @@ class NbaDailyService:
                     game["submitted_at"] = submission["submitted_at"]
                     game["submitted_pick"] = submission["rec"]["lineups"][submission["index"]]
                 if not review or not review.get("completed"):
-                    game["analysis"] = analyze(rec, (rec.get("model_config", {}).get("rules") or self.get_config()["rules"])["captain_multiplier"])
+                    rec_cfg = {**self.get_config(), **(rec.get("model_config") or {})}
+                    rot_scenarios = None
+                    if game.get("raw_players") and any(
+                        0 < float(p.get("play_probability", 1.0)) < 1.0
+                        for p in (rec.get("available_players") or [])
+                    ):
+                        rot_scenarios = {}
+                        self.build_candidates_from_raw(
+                            game["raw_players"],
+                            overrides=rec.get("overrides"),
+                            cfg=rec_cfg,
+                            slate_date=slate_date,
+                            game_key=game["game_key"],
+                            rotation_scenarios=rot_scenarios,
+                        )
+                    game["analysis"] = analyze(
+                        rec,
+                        (rec.get("model_config", {}).get("rules") or self.get_config()["rules"])["captain_multiplier"],
+                        rotation_scenarios=rot_scenarios,
+                    )
                 else:
                     basis = submission or (frozen["snapshot"] if frozen else None)
                     game["attribution"] = attribution(basis,self.db.get_nba_review_boxscore(slate_date,game["game_key"]))
@@ -404,7 +423,7 @@ class NbaDailyService:
             cfg=conf,
             use_context=True,
             use_shrinkage=True,
-            exclude_questionable=bool(conf.get("injury_policy", {}).get("exclude_questionable_default", False)),
+            exclude_questionable=False,
             name_resolver=get_player_cn_name,
             rotation_scenarios=rotation_scenarios,
         )

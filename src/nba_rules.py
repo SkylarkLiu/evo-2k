@@ -814,8 +814,6 @@ def evaluate_availability(
             return "DNP_RECENT", False, "出战成疑且本赛季无常规赛出场记录", 0.0
         if avg_minutes < min_avg_min and not has_rotation_proof:
             return "DNP_RECENT", False, f"出战成疑且近10场场均仅 {avg_minutes:.1f} 分钟", 0.0
-        if pol.get("exclude_questionable_default", False):
-            return "QUESTIONABLE", False, f"出战成疑已排除 ({raw_status})", 0.0
         if "probable" in lower_status or "probable" in lower_comment or comment_cleared:
             return "QUESTIONABLE", True, "", 0.92
         tier, _ = classify_injury_profile(
@@ -1197,8 +1195,8 @@ def build_strategy_candidates(
     injury_pol["questionable_risk_factor"] = float(ops["questionable_risk_factor"])
     injury_pol["gtd_mild_prob"] = float(ops["gtd_mild_prob"])
     injury_pol["gtd_high_risk_prob"] = float(ops["gtd_high_risk_prob"])
-    if exclude_questionable:
-        injury_pol["exclude_questionable_default"] = True
+    # exclude_questionable 仅作用于选人优化层（optimize_game_lineups），绝不在预测/模拟层把成疑球员概率清零。
+    injury_pol["exclude_questionable_default"] = False
     ret_factor = (
         float(returning_minute_factor)
         if returning_minute_factor is not None
@@ -2208,8 +2206,13 @@ def optimize_game_lineups(
     active_pool = [p for p in candidates if p.is_available]
 
     if exclude_questionable:
-        q_excluded = [p for p in active_pool if p.availability == "QUESTIONABLE"]
-        active_pool = [p for p in active_pool if p.availability != "QUESTIONABLE"]
+        # 保留 Probable（0.92），仅在选人层排除真正的 Questionable/GTD 球员
+        q_excluded = [
+            p for p in active_pool
+            if p.availability == "QUESTIONABLE" and float(p.play_probability or 0.0) < 0.90
+        ]
+        q_excl_ids = {p.player_id for p in q_excluded}
+        active_pool = [p for p in active_pool if p.player_id not in q_excl_ids]
         excluded = excluded + q_excluded
 
     primary_pool = active_pool
