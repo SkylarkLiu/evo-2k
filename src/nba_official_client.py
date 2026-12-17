@@ -704,12 +704,13 @@ class OfficialReadonlyClient:
         }
 
     def buy_ticket_with_contract_fee(self, buy_num: int = 1) -> dict[str, Any]:
-        """使用合同费购买官方竞猜券（Token rhngzG / iChartId=621122，单次硬上限 5 张防误扣）。"""
+        """使用合同费购买官方竞猜券（Token rhngzG / iChartId=621122，含道聚城必需 _app_id=1003，单次硬上限 5 张防误扣）。"""
         qty = int(buy_num)
         if qty < 1 or qty > 5:
             raise ValueError(f"单次购买竞猜券数量必须在 1~5 之间，收到: {buy_num}")
 
         s_data = {
+            "_app_id": "1003",
             "djcActId": "47729",
             "gameId": "nba2kx",
             "propid": "1667471",
@@ -720,29 +721,47 @@ class OfficialReadonlyClient:
             "apptype": "4",
         }
 
-        elapsed = time.monotonic() - self._last_req_ts
-        if self.min_interval_sec > 0 and elapsed < self.min_interval_sec:
-            time.sleep(self.min_interval_sec - elapsed)
-        self._last_req_ts = time.monotonic()
+        payload: dict[str, Any] = {}
+        for attempt in range(2):
+            elapsed = time.monotonic() - self._last_req_ts
+            if self.min_interval_sec > 0 and elapsed < self.min_interval_sec:
+                time.sleep(self.min_interval_sec - elapsed)
+            self._last_req_ts = time.monotonic()
 
-        payload = self._post_ide("rhngzG", s_data, allow_buy_ticket=True)
-        expired, reason = _is_expired_response(payload)
-        if expired:
-            raise SessionExpiredError(
-                f"官方 QQ 登录态已过期或失效（{reason}）。"
-                "请在 ego-browser 重新扫码/授权登录活动页，然后运行：\n"
-                "  python3 tools/nba_official_sync.py --save-session"
-            )
+            payload = self._post_ide("rhngzG", s_data, allow_buy_ticket=True)
+            expired, reason = _is_expired_response(payload)
+            if expired:
+                raise SessionExpiredError(
+                    f"官方 QQ 登录态已过期或失效（{reason}）。"
+                    "请在 ego-browser 重新扫码/授权登录活动页，然后运行：\n"
+                    "  python3 tools/nba_official_sync.py --save-session"
+                )
+            ret = str(payload.get("iRet", payload.get("ret", ""))).strip()
+            if ret == "110001" and attempt == 0:
+                time.sleep(2.5)
+                continue
+            break
 
         ret = str(payload.get("iRet", payload.get("ret", ""))).strip()
         details = payload.get("details") if isinstance(payload.get("details"), dict) else {}
+        mod_ret = details.get("modRet") if isinstance(details.get("modRet"), dict) else {}
         jdata = (
             payload.get("jData")
             if isinstance(payload.get("jData"), dict)
-            else (details.get("jData") if isinstance(details.get("jData"), dict) else {})
+            else (
+                details.get("jData")
+                if isinstance(details.get("jData"), dict)
+                else (mod_ret.get("jData") if isinstance(mod_ret.get("jData"), dict) else {})
+            )
         )
-        inner_ret = str(jdata.get("iRet", details.get("iRet", ret))).strip()
-        msg = str(jdata.get("sMsg") or details.get("sMsg") or payload.get("sMsg") or "").strip()
+        inner_ret = str(jdata.get("ret", jdata.get("iRet", details.get("iRet", ret)))).strip()
+        msg = str(
+            jdata.get("msg")
+            or jdata.get("sMsg")
+            or details.get("sMsg")
+            or payload.get("sMsg")
+            or ""
+        ).strip()
 
         if ret not in ("", "0") or inner_ret not in ("", "0"):
             raise OfficialApiError(f"合同费购买竞猜券失败（iRet={inner_ret or ret}）：{msg or '未知错误'}")

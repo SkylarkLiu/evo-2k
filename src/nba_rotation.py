@@ -1,6 +1,6 @@
 """赛前轮换与分项预测。所有估算仅依赖随场次保存的赛前特征。"""
 
-from statistics import fmean
+from statistics import fmean, median
 
 WEIGHTS = {
     "pts": 1,
@@ -24,7 +24,7 @@ def returning(row):
 def rotation_probability(row, edge_recent_weight=0.35, history_proxy_mode=False):
     """仅对边缘轮换估计额外 DNP 风险，伤病折扣取更保守的一项。
 
-    历史回放无赛前伤病快照（history_proxy_mode=True）时，若主力近 2 场球队比赛均连续缺阵，
+    历史回放无赛前伤病快照（history_proxy_mode=True）时，若主力上场比赛缺阵，
     也按近期出勤频率施加保守衰减，避免把未公布的伤停球员按 100% 出战计入。
     """
     p = row["rp"]
@@ -39,35 +39,56 @@ def rotation_probability(row, edge_recent_weight=0.35, history_proxy_mode=False)
     if row["avg_min"] >= 18:
         if not history_proxy_mode:
             return row["play_prob"]
-        # 历史代理模式：近 2 场连续缺阵的常规轮换大概率仍在短期伤停，给予温和概率折减
-        missed_last_2 = all(e not in played for e in games[:2])
-        if not missed_last_2:
-            return row["play_prob"]
-        recent = sum(e in played for e in games[:3])
-        frequency = (row["team_l10_played"] + 1) / (len(games) + 2)
-        prob = min(0.75, 0.65 * frequency + 0.35 * recent / 3)
-        return min(row["play_prob"], round(max(0.2, prob), 3))
-    recent = sum(e in played for e in games[:3])
-    frequency = (row["team_l10_played"] + 2) / (len(games) + 2)
+        # 仅限没有赛前名单的历史代理。避免把有明确出战消息的实盘主力误当作缺阵。
+        missed = next((j for j, e in enumerate(games[:3]) if e in played), 3)
+        return min(row["play_prob"], (1.0, 0.65, 0.40, 0.20)[missed])
+    if all(e in played for e in games):
+        return row["play_prob"]
+    # 区分刚刚回到轮换与刚被移出轮换。用平滑频率约束最近一场的影响。
+    recent = sum(w for e, w in zip(games[:3], (0.60, 0.25, 0.15)) if e in played)
+    frequency = (row["team_l10_played"] + 1) / (len(games) + 2)
     rw = max(0.0, min(1.0, float(edge_recent_weight)))
-    prob = min(1.0, (1.0 - rw) * frequency + rw * recent / 3)
+    prob = min(1.0, (1.0 - rw) * frequency + rw * recent)
     return min(row["play_prob"], round(max(0.2, prob), 3))
 
 
-def minutes(rows, ret_factor, min_recent_weight=0.55):
-    """按出场概率分配期望分钟。在个人上限内分配到 240，最后按最大余数法取整到 0.1。"""
+def role_change(player):
+    """要求连续三场同向变化，过滤单场加时或提前退赛造成的突刺。"""
+    log = [g for g in player.get("l10_log", []) if g.get("min", 0) > 0][:10]
+    if len(log) < 7:
+        return 0
+    ids = player.get("team_last10_ids") or []
+    if ids and [g.get("event_id") for g in log[:3]] != ids[:3]:
+        return 0
+    old = median(g["min"] for g in log[3:])
+    delta = [g["min"] - old for g in log[:3]]
+    if min(delta) >= 6 and median(delta) >= 9:
+        return 1
+    if max(delta) <= -6 and median(delta) <= -9:
+        return -1
+    return 0
+
+
+def minutes(rows, ret_factor, min_recent_weight=0.55, vegas_blowout_penalty=0.0):
+    """第一阶段（出场时间模型）：按出场概率、首发与盘口打花缩时分配期望分钟，队内 240 分钟守恒。"""
     result = {r["pid"]: (0.0, []) for r in rows}
     active = [r for r in rows if r["is_avail"] and r["play_prob"] > 0]
     if not active:
         return result
     mrw = max(0.0, min(1.0, float(min_recent_weight)))
+    v_blow = max(0.0, min(0.15, float(vegas_blowout_penalty or 0.0)))
     caps, target, tags, weight = {}, {}, {}, {}
     for r in active:
         p, pid, avg, prob = r["rp"], r["pid"], r["avg_min"], r["play_prob"]
         tags[pid] = []
         history = [g["min"] for g in p.get("l10_log", []) if g.get("min", 0) > 0][:3]
         recent = fmean(history) if history else avg
-        base = (1.0 - mrw) * avg + mrw * recent
+        shift = 0 if returning(r) else role_change(p)
+        w = mrw
+        if shift:
+            w += (1 - mrw) * 0.5
+            tags[pid].append("连续三场增时" if shift > 0 else "连续三场减时")
+        base = (1.0 - w) * avg + w * recent
         depth = min(p.get("depth_chart_ranks", {}).values(), default=99)
         if p.get("starter") is True:
             base = max(base, min(avg + 6, 25))
@@ -86,6 +107,17 @@ def minutes(rows, ret_factor, min_recent_weight=0.55):
             tags[pid].insert(0, f"复出限时×{ret_factor:.2f}")
         elif prob < 1:
             ceiling = min(ceiling, base)
+        else:
+            spread = p.get("vegas_home_spread")
+            if v_blow > 0 and spread is not None:
+                try:
+                    abs_sp = abs(float(spread))
+                except (TypeError, ValueError):
+                    abs_sp = 0.0
+                if 10.0 <= abs_sp <= 60.0 and base >= 28.0:
+                    base *= 1.0 - v_blow
+                    ceiling = min(ceiling, max(base, ceiling * (1.0 - v_blow)))
+                    tags[pid].insert(0, f"让分{abs_sp:g}打花缩时-{v_blow:.1%}")
         # 只对全队距 240 的实际缺口增时，不再把每名伤停球员的历史分钟累加。
         caps[pid] = max(0, round(ceiling * prob * 10))
         target[pid] = min(max(0.01, base * prob * 10), caps[pid])
@@ -143,6 +175,7 @@ def teammate_effect(row, roster, max_cap=0.10):
     ids = set(p.get("team_last10_ids") or [])
     games = [g for g in p.get("l10_log", []) if g.get("event_id") in ids and g.get("min", 0) > 0]
     effects = []
+    profiles = []
     for star in roster:
         other = star["rp"]
         if (
@@ -166,6 +199,7 @@ def teammate_effect(row, roster, max_cap=0.10):
         def rate(sample):
             return sum(g["power"] for g in sample) / sum(g["min"] for g in sample)
 
+        profiles.append((star["l10_avg"], star["play_prob"], present))
         base = rate(games)
         if base <= 0:
             continue
@@ -178,6 +212,14 @@ def teammate_effect(row, roster, max_cap=0.10):
     if not effects:
         return 1.0, []
     adjustment, name, on, off = max(effects, key=lambda e: abs(e[0]))
+    # 两名核心共同缺阵时，比较同一球员在相同阵容下的表现。小样本回退单人修正，避免叠加。
+    if len(profiles) >= 2:
+        pair = sorted(profiles, key=lambda t: t[0], reverse=True)[:2]
+        similar = [g for g in games if all(g["event_id"] not in t[2] for t in pair)]
+        if len(similar) >= 2 and len(games) - len(similar) >= 2:
+            blend = (1 - pair[0][1]) * (1 - pair[1][1]) * len(similar) / (len(similar) + 5)
+            adjustment = (1 - blend) * adjustment + blend * (rate(similar) / rate(games) - 1)
+            name += f"（双核心同缺{len(similar)}场）"
     adjustment = max(-cap, min(cap, adjustment))
     return 1 + adjustment, [f"{name}在/缺{on}/{off}场，效率{adjustment:+.1%}"]
 

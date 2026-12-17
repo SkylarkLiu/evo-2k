@@ -36,6 +36,7 @@ from .nba_narrative import build_postgame_brief, build_pregame_brief
 from .nba_matchups import add_matchups
 from .nba_comparison import compare
 from .nba_metrics import performance_rows
+from .nba_diagnostics import analyze, attribution, calibration
 from .nba_rules import (
     DEFAULT_SALARY_MODEL,
     PlayerCandidate,
@@ -211,7 +212,7 @@ class NbaDailyService:
                 and game["raw_players"]
                 and (
                     review
-                    or rec.get("model_version") != 2
+                    or (rec.get("model_version") != 3 and game["locked"])
                     or rec.get("reserve") != self.get_config()["rules"].get("salary_reserve", 0)
                 )
             ):
@@ -246,6 +247,18 @@ class NbaDailyService:
                 game["comparisons"] = compare(entries,base,final_box,
                     (game["original"] or review or {}).get("oracle_lineup"),
                     self.get_config()["rules"]["captain_multiplier"])
+            if rec.get("lineups"):
+                submission = self.db.submission(slate_date,game["game_key"])
+                if submission and submission["event"] != str(game.get("espn_event_id") or ""):
+                    submission = None
+                if submission:
+                    game["submitted_at"] = submission["submitted_at"]
+                    game["submitted_pick"] = submission["rec"]["lineups"][submission["index"]]
+                if not review or not review.get("completed"):
+                    game["analysis"] = analyze(rec, (rec.get("model_config", {}).get("rules") or self.get_config()["rules"])["captain_multiplier"])
+                else:
+                    basis = submission or (frozen["snapshot"] if frozen else None)
+                    game["attribution"] = attribution(basis,self.db.get_nba_review_boxscore(slate_date,game["game_key"]))
             # 推荐可能已单独重算，而旧复盘仍使用先前的位置。
             oracle = (game.get("review") or {}).get("oracle_lineup") or {}
             reviewed = {str(p["player_id"]): p for p in oracle.get("slots", [])}
@@ -432,7 +445,9 @@ class NbaDailyService:
         eligible = {p["player_id"] for p in result["available_players"]}
         strategy_lineups(result, [p for p in candidates if p.player_id in eligible], cap,
                          rules.get("captain_multiplier", 1.5), reserve, team_ctx)
-        result["model_version"] = 2
+        result["model_version"] = 3
+        result["model_config"] = {k:conf.get(k,{}) for k in ("rules","injury_policy","operators","salary_model")}
+        result["injury_calibration"] = next((p["injury_calibration"] for p in raw_players if p.get("injury_calibration")), {})
         result["minutes"] = {team:round(sum(p.projected_minutes for p in candidates if p.team==team),1)
                              for team in sorted({p.team for p in candidates})}
         result["scenarios"] = []
@@ -523,6 +538,11 @@ class NbaDailyService:
             ):
                 raise ValueError(f"{team} 最近完赛数据尚未同步，保留上一版")
         add_matchups(raw_players, game.get("espn_event_id"))
+        if game["game_state"] == "pre" and (not tip or datetime.now(BJT)<tip):
+            buckets = calibration(self.db.injury_samples(slate_date))
+            if buckets:
+                for player in raw_players:
+                    player["injury_calibration"] = buckets
         context = self._pregame_context(game, datetime.now(BJT))
         inject_game_odds(raw_players, context.get("vegas") or {}, game["home_team"])
         starters = []
@@ -676,15 +696,18 @@ class NbaDailyService:
             lines.append("暂无已选比赛。")
         for game in games:
             rec = game.get("recommendation") or {}
-            lu = (rec.get("lineups") or [{}])[0]
             brief = rec.get("pregame_brief") or build_pregame_brief(game, rec)
             lines.extend(["", f"▸ {game['away_cn'] or game['away_team']} @ {game['home_cn'] or game['home_team']}",
                           brief["text"]])
-            if lu.get("slots"):
-                lines.append("阵容：" + "｜".join(get_player_cn_name(p.get("name_cn") or p.get("name") or "")
-                             + ("（队长）" if p.get("is_captain") else "") for p in lu["slots"]))
-                if lu.get("total_salary") is not None and lu.get("total_expected_power") is not None:
-                    lines.append(f"总工资 {lu['total_salary']:,}，预计战力 {lu['total_expected_power']:.2f}")
+            from .nba_hupu import share_choices
+            for _, lu in share_choices(rec):
+                if lu.get("slots"):
+                    tag = str(lu.get("share_label") or "推荐版")
+                    lines.append(f"〔{tag}〕" + "｜".join(get_player_cn_name(p.get("name_cn") or p.get("name") or "")
+                                 + ("（队长）" if p.get("is_captain") else "") for p in lu["slots"]))
+                    if lu.get("total_salary") is not None and lu.get("total_expected_power") is not None:
+                        note = f" · {lu['strategy_note']}" if tag == "冲榜版" and lu.get("strategy_note") else ""
+                        lines.append(f"总工资 {lu['total_salary']:,}，预计战力 {lu['total_expected_power']:.2f}{note}")
         text = "\n".join(lines)
         folder = self.db.db_path.parent / "digests"
         folder.mkdir(parents=True, exist_ok=True)
@@ -1392,7 +1415,13 @@ class NbaDailyService:
                 "total_salary": official_total_sal,
                 "verified": True,
             }
-            self.db.save_comparison(slate_date, game_key, "官方实盘", comp_lineup)
+            self.db.record_submission(slate_date, game_key, {
+                "event":str(game.get("espn_event_id") or ""),
+                "submitted_at":date_meta[game_key]["submitted_at"],
+                "index":lineup_index, "lineup":comp_lineup, "rec":rec,
+                "rules":(rec.get("model_config") or {}).get("rules") or self.get_config()["rules"],
+                "raw":raw_players, "official_pool":local_to_off,
+            })
 
         return {
             "ok": True,

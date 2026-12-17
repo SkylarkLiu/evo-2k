@@ -547,6 +547,8 @@ class PlayerCandidate:
     exclude_reason: str = ""
     injury_status: str = ""
     injury_comment: str = ""
+    injury_long_comment: str = ""
+    risk_alerts: list[str] = field(default_factory=list)
     expected_power: float = 0.0
     value_per_10k: float = 0.0
     last_game_date: str = ""
@@ -557,13 +559,17 @@ class PlayerCandidate:
     context_multiplier: float = 1.0
     l10_log: list[dict[str, Any]] = field(default_factory=list)
     projected_minutes: float = 0.0
+    unadjusted_probability: float = 1.0
     play_probability: float = 1.0
     shrunk_ppm: float = 0.0
+    stage1_minutes: float = 0.0
+    stage2_ppm: float = 0.0
     projected_stats: dict[str, float] = field(default_factory=dict)
     conditional_minutes: float = 0.0
     injury_conflict: bool = False
     injury_summary: str = ""
     injury_tier: str = ""
+    risk_alerts: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1001,12 +1007,14 @@ def allocate_team_minutes_240(
     team_rows: list[dict[str, Any]],
     returning_minute_factor: float = 0.78,
     min_recent_weight: float = 0.55,
+    vegas_blowout_penalty: float = 0.0,
 ) -> dict[str, tuple[float, list[str]]]:
-    """计入出战概率的队内期望分钟，完整轮换严格分配 240 分钟。"""
+    """第一阶段（出场时间模型）：计入出战概率与盘口打花缩时的队内期望分钟，完整轮换严格分配 240 分钟。"""
     return minutes(
         team_rows,
         max(0.45, min(1.0, float(returning_minute_factor))),
         min_recent_weight=min_recent_weight,
+        vegas_blowout_penalty=vegas_blowout_penalty,
     )
 
 
@@ -1255,10 +1263,20 @@ def build_strategy_candidates(
             edge_recent_weight=eff_edge_rot_w,
             history_proxy_mode=history_proxy_mode,
         )
+        row["unadjusted_probability"] = row["play_prob"]
+        if avail == "QUESTIONABLE" and is_avail and not ov_status and not history_proxy_mode:
+            bucket = (rp.get("injury_calibration") or {}).get(str(row["play_prob"]))
+            if bucket and bucket["ready"]:
+                row["play_prob"] = bucket["probability"]
         parsed_rows.append(row)
         team_groups.setdefault(team_code, []).append(row)
 
-    # 按队执行 240 分钟守恒分配（若关闭则退回历史场均分钟 × 复出折扣）
+    # 第一阶段（出场时间模型）：按队执行 240 分钟守恒分配 + 盘口让分打花缩时（若关闭则退回历史场均分钟 × 复出折扣）
+    stage1_vegas_blow = (
+        float(ops["vegas_blowout_penalty"]) * eff_context_scale
+        if (eff_use_min240 and use_context and eff_context_scale > 0)
+        else 0.0
+    )
     minutes_map: dict[str, tuple[float, list[str]]] = {}
     for team_code, t_rows in team_groups.items():
         if eff_use_min240:
@@ -1267,6 +1285,7 @@ def build_strategy_candidates(
                     t_rows,
                     returning_minute_factor=ret_factor,
                     min_recent_weight=eff_min_recent_w,
+                    vegas_blowout_penalty=stage1_vegas_blow,
                 )
             )
         else:
@@ -1308,6 +1327,14 @@ def build_strategy_candidates(
                 hv_prior_minutes=eff_hv_prior_min,
             )
             if use_context and eff_context_scale > 0:
+                # 两阶段解耦：开启 240 分钟分配时，盘口让分打花缩时已在第一阶段分钟层完成，第二阶段不再重复扣减
+                has_vegas_spread = rp.get("vegas_home_spread") is not None
+                stage2_vegas_blow = 0.0 if eff_use_min240 else float(ops["vegas_blowout_penalty"])
+                stage2_legacy_blow = (
+                    0.0
+                    if (eff_use_min240 and has_vegas_spread and float(ops["vegas_blowout_penalty"]) > 0)
+                    else float(ops["blowout_penalty"])
+                )
                 raw_env, env_tags = compute_env_multiplier(
                     own_team_profile=rp.get("own_team_profile"),
                     opp_team_profile=rp.get("opp_team_profile"),
@@ -1319,12 +1346,12 @@ def build_strategy_candidates(
                     pace_weight=float(ops["pace_weight"]),
                     home_boost=float(ops["home_boost"]),
                     b2b_penalty=float(ops["b2b_penalty"]),
-                    blowout_penalty=float(ops["blowout_penalty"]),
+                    blowout_penalty=stage2_legacy_blow,
                     vegas_implied_total=rp.get("vegas_implied_total"),
                     vegas_over_under=rp.get("vegas_over_under"),
                     vegas_home_spread=rp.get("vegas_home_spread"),
                     vegas_pace_weight=float(ops["vegas_pace_weight"]),
-                    vegas_blowout_penalty=float(ops["vegas_blowout_penalty"]),
+                    vegas_blowout_penalty=stage2_vegas_blow,
                 )
                 ctx_mult = round(max(0.86, min(1.16, 1.0 + (raw_env - 1.0) * eff_context_scale)), 4)
             else:
@@ -1337,6 +1364,21 @@ def build_strategy_candidates(
             )
             ctx_mult *= effect
             f_tags = [*min_tags, *pair_tags, *env_tags, *ppm_tags]
+            risk_alerts: list[str] = list(dict.fromkeys(str(x) for x in (rp.get("news_risk_alerts") or []) if x))
+            # 硬规则预警：近 3 场内曾伤停缺阵、刚复出打完上一场且明日背靠背的核心轮换，提醒轮休/伤病管理风险
+            if not history_proxy_mode and bool(rp.get("is_b2b", False)) and row["avg_min"] >= 20.0:
+                t_ids = [str(eid) for eid in (rp.get("team_last10_ids") or []) if eid]
+                played_ids = {
+                    str(g.get("event_id") or "")
+                    for g in (rp.get("l10_log") or [])
+                    if float(g.get("min") or 0.0) > 0
+                }
+                if len(t_ids) >= 3 and t_ids[0] in played_ids and any(eid not in played_ids for eid in t_ids[1:4]):
+                    tag_b2b = "⚠ 刚伤休复出+背靠背·防轮休"
+                    if tag_b2b not in risk_alerts:
+                        risk_alerts.append(tag_b2b)
+            if risk_alerts:
+                f_tags = [*risk_alerts, *f_tags]
             if row["play_prob"] < 1:
                 if row["avail"] == "QUESTIONABLE" and row.get("inj_summary"):
                     tier_cn = {"high_risk": "高风险GTD", "mild": "轻度GTD", "neutral": "GTD"}.get(row.get("inj_tier", ""), "GTD")
@@ -1396,6 +1438,7 @@ def build_strategy_candidates(
                 exclude_reason=row["exc_reason"],
                 injury_status=str(rp.get("injury_status") or ""),
                 injury_comment=str(rp.get("injury_comment") or ""),
+                injury_long_comment=str(rp.get("injury_long_comment") or ""),
                 expected_power=exp_power,
                 value_per_10k=val_per_10k,
                 last_game_date=str(rp.get("last_game_date") or ""),
@@ -1406,13 +1449,17 @@ def build_strategy_candidates(
                 context_multiplier=ctx_mult,
                 l10_log=list(rp.get("l10_log") or []),
                 projected_minutes=proj_min,
+                unadjusted_probability=row["unadjusted_probability"],
                 play_probability=row["play_prob"],
                 shrunk_ppm=ppm,
+                stage1_minutes=round(proj_min, 1),
+                stage2_ppm=round(exp_power / proj_min, 4) if proj_min > 0 else 0.0,
                 conditional_minutes=round(proj_min / row["play_prob"],1) if row["play_prob"] else 0,
                 projected_stats=stats,
                 injury_conflict=conflict,
                 injury_summary=row.get("inj_summary", ""),
                 injury_tier=row.get("inj_tier", ""),
+                risk_alerts=risk_alerts if row["is_avail"] else [],
             )
         )
     return candidates
@@ -1444,6 +1491,8 @@ class LineupSlotPick:
     factor_tags: list[str] = field(default_factory=list)
     injury_status: str = ""
     injury_comment: str = ""
+    injury_long_comment: str = ""
+    risk_alerts: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1771,6 +1820,13 @@ def _generate_lineup_reason(
 
     # --- 4. 风险提示 ---
     risks: list[str] = []
+    alert_items = [
+        f"{_fn(p)}（{'、'.join(a.lstrip('⚠ ').strip() for a in p.risk_alerts[:2])}）"
+        for p in picks
+        if getattr(p, "risk_alerts", None)
+    ]
+    if alert_items:
+        risks.append(f"⚠ 隐藏风险预警：{'；'.join(alert_items[:2])}，建议提交前复核")
     low_min_pick = next(
         (
             (p, smap_by_id[p.player_id])
@@ -1853,6 +1909,7 @@ def _build_recommended_lineup(
                 factor_tags=list(p.factor_tags),
                 injury_status=p.injury_status,
                 injury_comment=p.injury_comment,
+                risk_alerts=list(p.risk_alerts),
             )
         )
 

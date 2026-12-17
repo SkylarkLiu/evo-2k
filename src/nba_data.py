@@ -16,6 +16,7 @@ import math
 import re
 import ssl
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -258,6 +259,7 @@ def fetch_league_injuries() -> dict[str, dict[str, dict[str, Any]]]:
             fantasy = (details.get("fantasyStatus", {}) or {}).get("abbreviation", "")
             status = str(item.get("status", "")).strip() or str(fantasy).strip()
             short_comment = str(item.get("shortComment") or item.get("longComment") or "").strip()
+            long_comment = str(item.get("longComment") or "").strip()
             record = {
                 "athlete_id": aid,
                 "name": dname,
@@ -265,6 +267,7 @@ def fetch_league_injuries() -> dict[str, dict[str, dict[str, Any]]]:
                 "status": status,
                 "fantasy_status": fantasy,
                 "short_comment": short_comment,
+                "long_comment": long_comment,
                 "injury_type": str(details.get("type") or "").strip(),
                 "injury_location": str(details.get("location") or "").strip(),
                 "injury_detail": str(details.get("detail") or "").strip(),
@@ -350,6 +353,102 @@ def fetch_team_official_positions(
         except Exception:
             pass
     return parsed
+
+
+_NEWS_SUSPENSION_RE = re.compile(
+    r"\b(?:ejected|scuffle|altercation|fight|suspended|suspension|flagrant[- ]?(?:2|two)|disciplinary|league review)\b",
+    re.I,
+)
+_NEWS_INJURY_RUMOR_RE = re.compile(
+    r"\b(?:soreness|tightness|strain|sprain|did not practice|missed practice|limited in practice|mri|load management|re-evaluated|injury scare|inflammation)\b",
+    re.I,
+)
+_NEWS_CLEARED_RE = re.compile(
+    r"\b(?:cleared to play|removed from the injury report|doesn't have|does not have|no structural damage|full participant)\b",
+    re.I,
+)
+
+
+def _strip_accents_lower(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", (text or "").lower()) if not unicodedata.combining(c))
+
+
+def parse_team_news_risk_alerts(
+    articles: list[dict[str, Any]],
+    player_names: list[str],
+    ref_dt: datetime | None = None,
+    hours: int = 72,
+) -> dict[str, list[str]]:
+    """从 ESPN 球队近期新闻中提取未进伤病表的硬风险预警（驱逐/冲突防禁赛、训练/伤病流言），严格防未来泄露。"""
+    if not articles or not player_names:
+        return {}
+    ref = ref_dt or datetime.now(BJT)
+    earliest = ref - timedelta(hours=max(1, int(hours)))
+
+    surname_counts: dict[str, int] = {}
+    clean_names: list[tuple[str, str, str]] = []
+    for raw_name in player_names:
+        nm = (raw_name or "").strip()
+        if not nm:
+            continue
+        norm = re.sub(r"\s+(?:jr\.?|sr\.?|ii|iii|iv)$", "", _strip_accents_lower(nm)).strip()
+        parts = norm.split()
+        if not parts:
+            continue
+        surname = parts[-1]
+        surname_counts[surname] = surname_counts.get(surname, 0) + 1
+        clean_names.append((nm, norm, surname))
+
+    alerts: dict[str, list[str]] = {}
+    for art in articles:
+        pub_raw = str(art.get("published") or art.get("lastModified") or "").strip()
+        pub_dt = parse_utc_to_bjt(pub_raw) if pub_raw else None
+        if pub_dt is not None:
+            if pub_dt >= ref or pub_dt < earliest:
+                continue
+        blob = _strip_accents_lower(
+            " ".join(str(art.get(k) or "") for k in ("headline", "description"))
+        )
+        if not blob.strip():
+            continue
+        has_susp = bool(_NEWS_SUSPENSION_RE.search(blob))
+        has_inj = bool(_NEWS_INJURY_RUMOR_RE.search(blob)) and not bool(_NEWS_CLEARED_RE.search(blob))
+        if not (has_susp or has_inj):
+            continue
+        for orig_name, full_norm, surname in clean_names:
+            matched = bool(re.search(rf"\b{re.escape(full_norm)}\b", blob))
+            if not matched and len(surname) >= 4 and surname_counts.get(surname, 0) == 1:
+                matched = bool(re.search(rf"\b{re.escape(surname)}\b", blob))
+            if not matched:
+                continue
+            bucket = alerts.setdefault(orig_name, [])
+            if has_susp and "⚠ 近期驱逐/冲突·防追加禁赛" not in bucket:
+                bucket.append("⚠ 近期驱逐/冲突·防追加禁赛")
+            if has_inj and "⚠ 近期伤病/轮休流言" not in bucket:
+                bucket.append("⚠ 近期伤病/轮休流言")
+    return alerts
+
+
+def fetch_team_recent_news_alerts(
+    team_espn_id: str,
+    player_names: list[str],
+    ref_dt: datetime | None = None,
+    hours: int = 72,
+) -> dict[str, list[str]]:
+    """拉取单队 ESPN 近期公开新闻并提取球员风险预警（网络失败时返回空字典，绝不阻塞主流程）。"""
+    tid = str(team_espn_id or "").strip()
+    if not tid or not player_names:
+        return {}
+    try:
+        payload = http_get_json(f"{ESPN_BASE}/news?team={tid}&limit=10", timeout=8.0)
+    except Exception:
+        return {}
+    return parse_team_news_risk_alerts(
+        payload.get("articles") or [],
+        player_names,
+        ref_dt=ref_dt,
+        hours=hours,
+    )
 
 
 def fetch_team_roster_and_depth(team_espn_id: str) -> tuple[list[dict[str, Any]], dict[str, dict[str, int]]]:
@@ -726,6 +825,11 @@ def fetch_game_raw_players(
         team_b2b_map[tinfo["abbr"]] = is_b2b
         athletes, depth_ranks = fetch_team_roster_and_depth(tid)
         official_pos_map = fetch_team_official_positions(tinfo)
+        news_alerts_map = fetch_team_recent_news_alerts(
+            tid,
+            [str(a.get("displayName", "")).strip() for a in athletes],
+            ref_dt=eff_cutoff,
+        )
         opp_info = home_info if side_tag == "away" else away_info
         own_prof = profiles.get(tinfo["abbr"], {})
         opp_prof = profiles.get(opp_info["abbr"], {})
@@ -745,6 +849,7 @@ def fetch_game_raw_players(
             )
             inj_status = ""
             inj_comment = ""
+            inj_long_comment = ""
             inj_type = ""
             inj_location = ""
             inj_detail = ""
@@ -753,6 +858,7 @@ def fetch_game_raw_players(
             if inj_rec:
                 inj_status = str(inj_rec.get("status") or inj_rec.get("fantasy_status") or "")
                 inj_comment = str(inj_rec.get("short_comment") or "")
+                inj_long_comment = str(inj_rec.get("long_comment") or "")
                 inj_type = str(inj_rec.get("injury_type") or "")
                 inj_location = str(inj_rec.get("injury_location") or "")
                 inj_detail = str(inj_rec.get("injury_detail") or "")
@@ -763,6 +869,7 @@ def fetch_game_raw_players(
                 if ath_inj:
                     inj_status = str(ath_inj[0].get("status", ""))
                     inj_comment = str(ath_inj[0].get("shortComment", ""))
+                    inj_long_comment = str(ath_inj[0].get("longComment", ""))
                     adet = ath_inj[0].get("details") or {}
                     inj_type = str(adet.get("type") or "")
                     inj_location = str(adet.get("location") or "")
@@ -791,11 +898,13 @@ def fetch_game_raw_players(
                     "depth_chart_ranks": depth_ranks.get(aid, {}),
                     "injury_status": inj_status,
                     "injury_comment": inj_comment,
+                    "injury_long_comment": inj_long_comment,
                     "injury_type": inj_type,
                     "injury_location": inj_location,
                     "injury_detail": inj_detail,
                     "injury_side": inj_side,
                     "injury_return_date": inj_return_date,
+                    "news_risk_alerts": list(news_alerts_map.get(name, [])),
                     "captured_at": captured_at_str,
                     "cutoff_bjt": cutoff_str,
                     "team_last10_ids": list(ev_ids),

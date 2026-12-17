@@ -87,7 +87,9 @@ class DailyNbaScheduler:
             def forecast() -> dict:
                 if sched.get("official_games_only") and self.service.get_official_status().get("session_file_exists"):
                     try:
-                        self.service.sync_official_games(slate_date=predict, refresh_now=False)
+                        sync_res = self.service.sync_official_games(slate_date=predict, refresh_now=True)
+                        if sync_res.get("official_games"):
+                            return {"refreshed": len(sync_res["official_games"]), "errors": []}
                     except Exception:
                         pass  # 官方会话不可用时沿用本地已选场次
                 return self.service.refresh_date(slate_date=predict, only_selected=True,

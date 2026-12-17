@@ -1,6 +1,7 @@
 {% macro players(lu) %}
   {% for p in lu.slots %}<span class="{{ 'nba-captain' if p.is_captain else '' }}">{{ '★ ' if p.is_captain else '' }}{{ p.name_cn }}</span>{{ ' · ' if not loop.last else '' }}{% endfor %}
 {% endmacro %}
+{% include 'nba_diagnostics.html' %}
 {% if g.comparisons %}
 <details class="drawer nba-compare" open>
   <summary>同场阵容对照 · 模型与博主</summary>

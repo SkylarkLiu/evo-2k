@@ -28,17 +28,15 @@ def lineup_choices(rec: dict | None) -> list:
 
 
 def share_choices(rec: dict) -> list[tuple[int, dict]]:
-    """取首选与稳健。五人和队长都相同时，顺延到下一套不同的阵容。"""
+    """一键复制与分享严格只输出两套：推荐版（综合最优）与冲榜版（右尾 P90），不包含稳健/预留/备选。"""
     choices = lineup_choices(rec)
-    result = []
-    seen = set()
-    for i, lu in enumerate(choices):
-        key = tuple(sorted((str(p.get("player_id") or p.get("name_cn") or p.get("name")),
-                            bool(p.get("is_captain"))) for p in lu.get("slots", [])))
-        if key and key not in seen:
-            result.append((i, lu))
-            seen.add(key)
-        if len(result) == 2:
+    if not choices:
+        return []
+    result: list[tuple[int, dict]] = [(0, {**choices[0], "share_label": "推荐版"})]
+    for i, lu in enumerate(choices[1:], start=1):
+        label = str(lu.get("label") or "")
+        if "冲榜" in label:
+            result.append((i, {**lu, "share_label": "冲榜版"}))
             break
     return result
 
@@ -68,14 +66,16 @@ def build_prediction_post(day: str, games: list[dict]) -> dict:
             if len(slots) != 5 or sum(bool(p.get("is_captain")) for p in slots) != 1 or not reason:
                 if matchup not in incomplete:
                     incomplete.append(matchup)
-            lines = [f"〔{lu['label']}〕" + "｜".join(names),
+            display_label = str(lu.get("share_label") or lu.get("label") or "推荐版")
+            card_lu = {**lu, "label": display_label}
+            lines = [f"〔{display_label}〕" + "｜".join(names),
                      f"总工资 {lu['total_salary']:,} · 预计战力 {lu['total_expected_power']:.2f}",
                      "推荐理由", reason or "暂无推荐理由"]
             if heading:
                 lines = [heading, "", *lines]
                 heading = ""
-            sections.append(dict(game=game["game_key"], index=index, label=lu["label"],
-                                 text="\n".join(lines), card=card_payload(game, lu, game.get("position_updates"))))
+            sections.append(dict(game=game["game_key"], index=index, label=display_label,
+                                 text="\n".join(lines), card=card_payload(game, card_lu, game.get("position_updates"))))
     title = f"【2KOL2今日NBA】{day} 阵容预测"
     body = "\n\n".join(section["text"] for section in sections)
     text = f"{title}\n\n{body}" if sections else ""

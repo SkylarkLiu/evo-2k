@@ -146,8 +146,9 @@ class TestNbaDailyRulesAndOptimizer(unittest.TestCase):
             resolve_player_positions("F", override_positions=["C"], player_name="Draymond Green"),
             ("C", ["C"]),
         )
+        self.assertEqual(resolve_player_positions("C", player_name="Joel Embiid", official_pos="C"), ("F/C", ["F","C"]))
         # 在线名册仍优先于未经游戏实盘确认的离线数据。
-        self.assertEqual(resolve_player_positions("C", player_name="Joel Embiid", official_pos="C"), ("C", ["C"]))
+        self.assertEqual(resolve_player_positions("C", player_name="Charles Bassey", official_pos="C"), ("C", ["C"]))
         for name, roster, expected in [
             ("Joel Embiid", "C", "F/C"), ("Charles Bassey", "C", "F/C"),
             ("Graham Ike", "F", "F/C"), ("Al Horford", "F", "C"),
@@ -770,6 +771,7 @@ class TestNbaDailyIntegrationAndScheduler(unittest.TestCase):
         tipoff_cfg = dict(self.service.get_config())
         tipoff_cfg["schedule"] = {
             **tipoff_cfg["schedule"],
+            "daily_time": "09:00",
             "cutoff_mode": "tipoff",
             "auto_submit_enabled": False,
             "official_games_only": False,
@@ -923,6 +925,7 @@ class TestNbaDailyIntegrationAndScheduler(unittest.TestCase):
         base_cfg = dict(self.service.get_config())
         base_cfg["schedule"] = {
             **base_cfg["schedule"],
+            "daily_time": "09:00",
             "auto_submit_enabled": False,
             "official_games_only": False,
         }

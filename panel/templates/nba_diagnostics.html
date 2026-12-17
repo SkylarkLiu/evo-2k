@@ -1,0 +1,48 @@
+{% if g.submitted_pick %}
+<p class="muted">实盘提交于 {{ g.submitted_at }} · {{ players(g.submitted_pick) }} · 当时预计 {{ '%.2f'|format(g.submitted_pick.total_expected_power) }}</p>
+{% endif %}
+{% if g.analysis %}
+{% set a = g.analysis %}
+<details class="drawer nba-compare" open>
+  <summary>综合最优 · 选人敏感性与缺阵影响</summary>
+  <p>模拟战力　{% for label in ['P10','P50','P90','P95'] %}{{ label }} <strong>{{ '%.1f'|format(a.quantiles[loop.index0]) }}</strong>　{% endfor %}　改用第二队长预计少 {{ '%.2f'|format(a.gap) }} 分</p>
+  <div class="table-wrap"><table>
+  <thead><tr><th>球员</th><th>出战率</th><th>入选频率</th><th>样本可靠性</th><th>实战波动</th><th>工资超额</th><th>缺阵损失</th><th>排除后少得</th><th>替补入选</th></tr></thead>
+  <tbody>{% for p in a.rows %}
+    <tr><td>{{ '★ ' if p.captain else '' }}{{ p.name }}</td>
+    <td class="{{ 'nba-delta-neg' if p.probability < 0.85 else '' }}">{{ '%.0f%%'|format(100*p.probability) }}</td>
+    <td><strong>{{ '%.0f%%'|format(100*p.frequency) if p.frequency is not none else '—' }}</strong></td>
+    <td>{{ p.quality }} · {{ p.samples }} 场</td>
+    <td>{{ '%.1f'|format(p.volatility) if p.volatility is not none else '—' }}</td>
+    <td>{{ '%+.2f'|format(p.premium) if p.premium is not none else '—' }}</td>
+    <td>{{ '%.2f'|format(p.loss) }}</td><td>{{ '%.2f'|format(p.advantage) if p.advantage is not none else '无解' }}</td>
+    <td>{{ p.incoming|join('、') or '—' }}</td></tr>
+  {% endfor %}</tbody></table></div>
+  <p class="muted">在战力 ±5%、时间 ±3 分钟、非确定出战率 ±10 个百分点或估算工资 ±500 的扰动下，{{ a.feasible }}/128 次有解。入选频率仅衡量首选稳定性，与其他参赛者无关。实战波动为近十次出场战力标准差。工资超额为预计战力减去按线性工资倒推的战力，底薪和封顶时仅供参考。</p>
+  <p class="muted">缺阵损失按锁定阵容后该球员预计贡献归零计算，包含队长加成。排除后少得按其他人预测不变、重新选满五人计算。样本可靠性反映出场记录、时间稳定性和伤病冲突，不参与重复扣分。</p>
+  <details><summary>队长与高分表现 · 同场模拟 2,000 次</summary>
+  <div class="table-wrap"><table>
+  <thead><tr><th>球员</th><th>候选池最高分率（含并列）</th><th>个人 P90</th><th>低于预计七成</th></tr></thead>
+  <tbody>{% for p in a.rows %}<tr><td>{{ '★ ' if p.captain else '' }}{{ p.name }}</td><td>{{ '%.1f%%'|format(100*p.top) }}</td><td>{{ '%.1f'|format(p.p90) }}</td><td>{{ '%.1f%%'|format(100*p.low) }}</td></tr>{% endfor %}</tbody>
+  </table></div></details>
+  {% if rec.injury_calibration %}
+  <details><summary>成疑球员出战率校准 · 历史实盘</summary>
+  {% for raw,b in rec.injury_calibration.items() %}
+  <p>初始 {{ '%.1f%%'|format(100*(raw|float)) }} · {{ b.n }} 人次 · 实际出战 {{ '%.1f%%'|format(100*b.observed) }} · Brier {{ '%.3f'|format(b.brier) }} · {{ '校准后 %.1f%%'|format(100*b.probability) if b.ready else '样本不足，保留原值' }}</p>
+  {% endfor %}</details>
+  {% endif %}
+</details>
+{% endif %}
+{% if g.attribution %}
+<details class="drawer nba-compare" open>
+  <summary>预测误差拆分 · {{ '实盘提交版' if g.submitted_pick else '赛前冻结版' }}</summary>
+  <p class="muted">实得减预计等于出勤、时间和效率三项偏差之和。按出战后的预计分钟和每分钟战力依次拆分，队长已计加成。效率项包含临场波动。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>球员</th><th>预计</th><th>实得</th><th>出勤</th><th>时间</th><th>效率</th></tr></thead>
+    <tbody>{% for p in g.attribution %}<tr><td>{{ '★ ' if p.captain else '' }}{{ p.name }}</td>
+    {% for k in ['expected','actual','attendance','minutes','efficiency'] %}<td>{{ ('%.2f' if loop.index <= 2 else '%+.2f')|format(p[k]) }}</td>{% endfor %}
+    </tr>{% endfor %}</tbody>
+    <tfoot><tr><th>合计</th>{% for k in ['expected','actual','attendance','minutes','efficiency'] %}<td>{{ ('%.2f' if loop.index <= 2 else '%+.2f')|format(g.attribution|sum(attribute=k)) }}</td>{% endfor %}</tr></tfoot>
+  </table></div>
+</details>
+{% endif %}

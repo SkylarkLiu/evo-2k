@@ -396,7 +396,7 @@ class PipelineTests(unittest.TestCase):
         self.add_game(self.tomorrow, game_key="BOS@POR", game_state="post")
         self.db.save_nba_game_recommendation(self.tomorrow, self.key, roster(), {})
         cfg = self.service.get_config()
-        cfg["schedule"].update(live_enabled=False, auto_submit_enabled=False, official_games_only=False)
+        cfg["schedule"].update(daily_time="09:00", live_enabled=False, auto_submit_enabled=False, official_games_only=False)
         scheduler = DailyNbaScheduler(self.service, now_fn=lambda tz: self.now)
         with (patch.object(self.service, "get_config", return_value=cfg),
               patch.object(self.service, "refresh_salary_windows", return_value={"errors": [], "updated": []}),
@@ -507,6 +507,7 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
             post.assert_called_once()
             tok, data = post.call_args.args
             self.assertEqual(tok, "rhngzG")
+            self.assertEqual(data["_app_id"], "1003")
             self.assertEqual(data["propid"], "1667471")
             self.assertEqual(data["buyNum"], "1")
             self.assertEqual(data["paytype"], "1")
@@ -568,7 +569,7 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
     def test_morning_batch_verifies_official_session_once(self):
         cfg = self.service.get_config()
         cfg["schedule"].update(
-            live_enabled=False, auto_submit_enabled=False, official_games_only=True, morning_check_session=True
+            daily_time="09:00", live_enabled=False, auto_submit_enabled=False, official_games_only=True, morning_check_session=True
         )
         scheduler = DailyNbaScheduler(self.service, now_fn=lambda tz: self.now)
         with (patch.object(self.service, "get_config", return_value=cfg),
@@ -582,6 +583,71 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
             # 同一天 30 秒后再次轮询不会重复请求官方校验
             self.assertFalse(scheduler.check_and_run_once())
             check_auth.assert_called_once()
+
+    def test_news_and_b2b_return_risk_alerts(self):
+        from src.nba_data import parse_team_news_risk_alerts
+        ref = datetime(2026, 12, 17, 9, 30, tzinfo=BJT)
+        articles = [
+            {"published": "2026-12-16T08:08:23Z", "headline": "Nuggets' Nikola Jokic, Trail Blazers' Ja Morant ejected after late-game scuffle"},
+            {"published": "2026-12-16T10:00:00Z", "headline": "Tyrese Haliburton deals with right calf tightness in practice"},
+            {"published": "2026-12-16T05:34:42Z", "headline": "Trail Blazers' Damian Lillard says he doesn't have blood clot"},
+            {"published": "2026-12-18T02:00:00Z", "headline": "Future article: Ja Morant suspended 1 game"},
+        ]
+        alerts = parse_team_news_risk_alerts(
+            articles, ["Ja Morant", "Nikola Jokic", "Tyrese Haliburton", "Damian Lillard"], ref_dt=ref
+        )
+        self.assertIn("⚠ 近期驱逐/冲突·防追加禁赛", alerts.get("Ja Morant", []))
+        self.assertIn("⚠ 近期驱逐/冲突·防追加禁赛", alerts.get("Nikola Jokic", []))
+        self.assertIn("⚠ 近期伤病/轮休流言", alerts.get("Tyrese Haliburton", []))
+        self.assertNotIn("Damian Lillard", alerts)
+
+        # 验证刚伤休复出 + 背靠背核心触发预警，且 Track A (history_proxy_mode=True) 不受影响
+        raw = roster()
+        raw[0]["name"] = "Tyrese Haliburton"
+        raw[0]["name_cn"] = "泰瑞斯·哈利伯顿"
+        raw[0]["is_b2b"] = True
+        raw[0]["team_last10_ids"] = ["e1", "e2", "e3", "e4", "e5"]
+        raw[0]["l10_log"] = [
+            {"event_id": "e1", "min": 32, "pts": 20, "reb": 4, "ast": 10, "stl": 1, "blk": 0, "fg3m": 3, "tov": 2, "dd": True, "td": False, "power": 41.5},
+            {"event_id": "e3", "min": 34, "pts": 22, "reb": 5, "ast": 9, "stl": 1, "blk": 0, "fg3m": 3, "tov": 2, "dd": False, "td": False, "power": 42.0},
+        ]
+        raw[0]["news_risk_alerts"] = ["⚠ 近期伤病/轮休流言"]
+        cands = build_strategy_candidates(raw)
+        hali = next(c for c in cands if c.name == "Tyrese Haliburton")
+        self.assertIn("⚠ 近期伤病/轮休流言", hali.risk_alerts)
+        self.assertIn("⚠ 刚伤休复出+背靠背·防轮休", hali.risk_alerts)
+        self.assertTrue(any("⚠" in t for t in hali.factor_tags[:2]))
+        cands_hist = build_strategy_candidates(raw, history_proxy_mode=True)
+        hali_hist = next(c for c in cands_hist if c.name == "Tyrese Haliburton")
+        self.assertNotIn("⚠ 刚伤休复出+背靠背·防轮休", hali_hist.risk_alerts)
+
+        # 验证赛前分析（build_pregame_brief）自动融入球员完整训练/大概率复出与缺席训练动态
+        pre = build_pregame_brief(
+            {"away_team": "DAL", "home_team": "PHI", "away_cn": "独行侠", "home_cn": "76人"},
+            {
+                "available_players": [
+                    {
+                        "player_id": "1",
+                        "name": "Jaylen Brown",
+                        "name_cn": "杰伦·布朗",
+                        "expected_power": 18.0,
+                        "injury_long_comment": "Brown went through a full practice on Wednesday and is ready to return Thursday.",
+                    },
+                    {
+                        "player_id": "2",
+                        "name": "Labaron Philon Jr.",
+                        "name_cn": "拉巴伦·菲隆",
+                        "expected_power": 12.0,
+                        "injury_long_comment": "After missing Wednesday's practice, Philon is questionable with an illness.",
+                    },
+                ],
+                "lineups": [{"slots": [{"player_id": "1", "name_cn": "杰伦·布朗", "is_captain": True, "salary": 6300, "expected_power": 18.0}]}],
+            },
+            vegas={"over_under": 224.5, "home_spread": -5.5},
+        )
+        self.assertIn("杰伦·布朗已完成完整训练，预计本场大概率复出", pre["text"])
+        self.assertIn("拉巴伦·菲隆缺席赛前训练，出战存疑", pre["text"])
+        self.assertIn("大概率复出", pre["tags"])
 
 
 if __name__ == "__main__":

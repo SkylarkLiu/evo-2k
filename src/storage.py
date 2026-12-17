@@ -212,6 +212,11 @@ CREATE TABLE IF NOT EXISTS nba_validation_dataset (
     UNIQUE (slate_date, game_key)
 );
 
+CREATE TABLE IF NOT EXISTS nba_submissions (
+    slate_date TEXT NOT NULL, game_key TEXT NOT NULL, event TEXT NOT NULL,
+    submitted_at TEXT NOT NULL, snapshot TEXT NOT NULL, uncertain TEXT NOT NULL,
+    PRIMARY KEY(slate_date, game_key)
+);
 CREATE TABLE IF NOT EXISTS nba_comparisons (
     slate_date TEXT NOT NULL, game_key TEXT NOT NULL, source TEXT NOT NULL,
     lineup TEXT NOT NULL, saved_at TEXT NOT NULL,
@@ -1039,6 +1044,41 @@ class Storage:
                 (slate_date, game_key),
             )
             return cur.rowcount > 0
+
+    def record_submission(self, day, key, snapshot):
+        """同一场只记录首次成功提交，实盘阵容和预测依据一起落库。"""
+        uncertain = [
+            p for p in snapshot["rec"]["available_players"] if p["availability"] == "QUESTIONABLE"
+        ]
+        with self._connect() as conn:
+            inserted = conn.execute(
+                "INSERT OR IGNORE INTO nba_submissions VALUES (?,?,?,?,?,?)",
+                (day, key, snapshot["event"], snapshot["submitted_at"],
+                 json.dumps(snapshot, ensure_ascii=False), json.dumps(uncertain, ensure_ascii=False)),
+            ).rowcount
+            if inserted:
+                conn.execute(
+                    "INSERT OR IGNORE INTO nba_comparisons VALUES (?,?,?,?,?)",
+                    (day, key, "官方实盘", json.dumps(snapshot["lineup"], ensure_ascii=False), snapshot["submitted_at"]),
+                )
+            return bool(inserted)
+
+    def submission(self, day, key):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT snapshot FROM nba_submissions WHERE slate_date=? AND game_key=?", (day, key)
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def injury_samples(self, before_day):
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT s.slate_date, s.uncertain, v.actual_boxscore_json
+                FROM nba_submissions s JOIN nba_validation_dataset v USING(slate_date,game_key)
+                WHERE s.slate_date < ? AND s.event != '' AND s.event = v.espn_event_id
+                  AND s.uncertain != '[]'
+            """, (before_day,)).fetchall()
+        return [(r[0], {"rec": {"available_players": json.loads(r[1])}}, json.loads(r[2])) for r in rows]
 
     def save_comparison(self, day, key, source, lineup):
         with self._connect() as conn:

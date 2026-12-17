@@ -99,6 +99,49 @@ def build_pregame_brief(game: dict, recommendation: dict, vegas: dict | None = N
         names = "、".join(_name(p) for p in excluded[:2])
         background.append(f"{names}未纳入本场推荐")
         tags.append("伤停")
+
+    # 融入球员赛前伤病/复出/训练/禁赛动态（优先关注推荐版与冲榜版入选核心）
+    picked_ids: set[str] = set()
+    for lu_item in (*(recommendation.get("lineups") or [])[:1], *(recommendation.get("strategies") or [])):
+        for s in lu_item.get("slots") or []:
+            if s.get("player_id") is not None:
+                picked_ids.add(str(s["player_id"]))
+    raw_by_id = {str(p.get("player_id") or ""): p for p in (game.get("raw_players") or []) if p.get("player_id") is not None}
+    avail_pool = list(recommendation.get("available_players") or [])
+    avail_pool.sort(key=lambda p: (str(p.get("player_id") or "") in picked_ids, p.get("expected_power") or 0.0), reverse=True)
+    player_notes: list[str] = []
+    for p in avail_pool:
+        if len(player_notes) >= 2:
+            break
+        pid = str(p.get("player_id") or "")
+        rp = raw_by_id.get(pid) or {}
+        blob = _english(" ".join(str(x or "") for x in (
+            p.get("injury_comment"), p.get("injury_long_comment"),
+            rp.get("injury_comment"), rp.get("injury_long_comment"),
+        )))
+        alerts = list(p.get("risk_alerts") or rp.get("news_risk_alerts") or [])
+        nm = _name(p)
+        if any("驱逐" in a or "禁赛" in a for a in alerts):
+            player_notes.append(f"{nm}上场冲突被驱逐存在追加禁赛风险")
+            tags.append("禁赛风险")
+        elif any("背靠背" in a and "复出" in a for a in alerts):
+            player_notes.append(f"{nm}刚伤愈复出且背靠背需防轮休")
+            tags.append("轮休风险")
+        elif blob and re.search(
+            r"\b(?:ready to return|planning .* return|targeting a return|expected to return|trending in the right direction|full practice|full participant|upgraded to probable)\b",
+            blob,
+        ):
+            if "full practice" in blob or "full participant" in blob:
+                player_notes.append(f"{nm}已完成完整训练，预计本场大概率复出")
+            else:
+                player_notes.append(f"{nm}复出进展积极，预计本场有望回归")
+            tags.append("大概率复出")
+        elif blob and re.search(r"\b(?:missing .* practice|missed .* practice|did not practice|did not participate)\b", blob):
+            player_notes.append(f"{nm}缺席赛前训练，出战存疑")
+            tags.append("缺席训练")
+    if player_notes:
+        background.extend(player_notes)
+
     lineup = (recommendation.get("lineups") or [{}])[0]
     slots = lineup.get("slots") or []
     cap = next((p for p in slots if p.get("is_captain")), None)

@@ -44,7 +44,7 @@
   "schedule": {
     "enabled": true,
     "hupu_enabled": false,
-    "daily_time": "09:00",
+    "daily_time": "09:30",
     "official_games_only": true,
     "morning_check_session": true,
     "auto_submit_enabled": true,

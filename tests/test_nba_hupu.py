@@ -57,14 +57,14 @@ class TestHupu(unittest.TestCase):
         self.assertEqual((post["games"], post["lineups"]), (2, 3))
         text = post["text"]
         self.assertNotIn("赛后", text)
-        self.assertEqual([s["index"] for s in post["sections"]], [0, 1, 0])
-        for skip in ("冲榜", "预留", "备选"):
+        self.assertEqual([s["index"] for s in post["sections"]], [0, 2, 0])
+        for skip in ("稳健", "预留", "备选"):
             self.assertNotIn(skip, text)
         self.assertEqual(text.count("赛前前瞻"), 1)
         self.assertEqual(text.count("推荐理由"), 3)
         self.assertEqual(text.count("球员2（队长）"), 3)
-        self.assertEqual(text.count("稳健理由"), 1)
-        labels = ["马刺 @ 骑士", "综合最优", "稳健理由\n第二行", "太阳 @ 活塞", "另一场"]
+        self.assertEqual(text.count("冲榜理由"), 1)
+        labels = ["马刺 @ 骑士", "〔推荐版〕", "〔冲榜版〕", "冲榜理由\n第二行", "太阳 @ 活塞", "另一场理由"]
         self.assertEqual(sorted(labels, key=text.index), labels)
         self.assertFalse(nba_hupu.build_prediction_post(self.day, [])["text"])
 
@@ -87,9 +87,11 @@ class TestHupu(unittest.TestCase):
             self.assertIn(f'data-game-pane="SAS@CLE" data-pane-id="lu-{index}"', html)
 
     def test_fallback_when_same_five_and_captain(self):
+        # 一键分享严格只取推荐版（index 0）与冲榜版（index 2），不会混入稳健/预留/备选
         self.rec["strategies"][0]["slots"] = self.rec["lineups"][0]["slots"][::-1]
         choices = nba_hupu.share_choices(self.rec)
         self.assertEqual([i for i, _ in choices], [0, 2])
+        self.assertEqual([lu["share_label"] for _, lu in choices], ["推荐版", "冲榜版"])
         self.assertEqual(len(nba_hupu.lineup_choices(self.rec)), 5)
 
     @patch("src.nba_hupu.publish_via_api", return_value=("ok", "https://bbs.hupu.com/123.html"))
@@ -173,7 +175,7 @@ class TestHupu(unittest.TestCase):
         contents = (Path(self.folder) / "digests" / f"hupu_prediction_{self.day}.html").read_text()
         self.assertEqual(contents.count("data:image/jpeg;base64,"), 2)
         self.assertLess(contents.index("综合最优理由"), contents.index("<img"))
-        self.assertLess(contents.index("<img"), contents.index("稳健理由"))
+        self.assertLess(contents.index("<img"), contents.index("冲榜理由"))
         with patch("src.nba_hupu.publish_via_api", return_value=("ok", "https://bbs.hupu.com/1.html")):
             self.assertEqual(self.client.post(self.url, json=self.data).json["status"], "ok")
         http.assert_not_called()

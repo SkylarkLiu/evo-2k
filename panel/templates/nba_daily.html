@@ -74,7 +74,7 @@
     {% elif not is_oracle and s.factor_tags %}
       <div class="nba-factor-tags">
         {% for tag in s.factor_tags[:2] %}
-          <span class="nba-factor-pill {{ 'neg' if '-' in tag else 'pos' }}">{{ tag }}</span>
+          <span class="nba-factor-pill {{ 'neg' if ('-' in tag or '⚠' in tag or '风险' in tag) else 'pos' }}">{{ tag }}</span>
         {% endfor %}
       </div>
     {% endif %}
@@ -291,7 +291,7 @@
   <div class="toolbar">
     <strong>预测分享</strong>
     <span class="muted">{{ slate_date }} · {{ prediction.games }} 场 · {{ prediction.lineups }} 套阵容</span>
-    <button class="btn btn-sm nba-copy-btn" type="button" data-share-rich title="复制全部文案和卡片，每场最多两套"
+    <button class="btn btn-sm nba-copy-btn" type="button" data-share-rich title="复制全部文案和卡片，每场仅含推荐版与冲榜版"
             {{ 'disabled' if not prediction.text }}>一键分享今日预测 · 图文</button>
     <button class="btn btn-sm btn-primary" type="button" id="hupu-preview" {{ 'disabled' if not prediction.text }}>虎扑发帖 {{ arrow() }}</button>
     <label class="check"><input id="hupu-schedule" type="checkbox" {{ 'checked' if nba_cfg.schedule.hupu_enabled }}>
@@ -652,7 +652,7 @@
           {% if rec.changes %}<strong>{{ rec.changes|join(' · ') }}</strong>{% endif %}
           {% if rec.starters is defined %}<span>首发信息 · {{ rec.starters|join('、') or '数据源暂未公布' }}</span>{% endif %}
         </div>
-        {% if rec.strategies %}<p class="muted nba-explain">综合最优按期望战力排序。稳健仅选状态正常且出战估计至少 85% 的球员，比较 P20；冲榜比较 P90。各模拟 600 次，分位数表示战力分布，不代表排名。</p>{% endif %}
+        {% if rec.strategies %}<p class="muted nba-explain">两阶段解耦预测：第一阶段按 240 分钟守恒与盘口打花缩时预测出场时间，第二阶段按分项收缩计算效率均值（推荐版）与右尾上行爆发分布计算 P90 上限（冲榜版）。一键分享仅含推荐版与冲榜版。</p>{% endif %}
         {% endif %}
         {% if not rev and g.locked and g.original_lineup %}
         <details class="drawer"><summary>查看已冻结的原始首选 · {{ g.frozen_at }}</summary>{{ render_lineup(g.original_lineup, {}, false, g) }}</details>
