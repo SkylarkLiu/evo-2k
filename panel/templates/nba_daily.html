@@ -1,0 +1,1192 @@
+{% extends "base.html" %}
+{% macro arrow() %}<span class="btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17 17 7M9 7h8v8"/></svg></span>{% endmacro %}
+
+{% macro player_position(player, updates, show_dual=false) -%}
+  {%- set roles = updates.get(player.player_id|string, player.eligible_positions) -%}
+  {{ roles | join('/') }}{% if show_dual and roles|length > 1 %} 摇摆{% endif %}
+  {%- if roles != player.eligible_positions %} <small class="muted">（原 {{ player.eligible_positions | join('/') }}）</small>{% endif -%}
+{%- endmacro %}
+
+{% macro render_lineup(lu, updates, is_oracle=false, game_meta=none, lineup_index=0, allow_submit=false) %}
+<div class="nba-cap-row">
+  <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px;">
+    <span class="badge {{ 'badge-blue' if is_oracle else ('badge-mvp' if lu.rank == 1 else ('badge-win' if lu.rank == 0 else 'badge-blue')) }}">{{ lu.label }}</span>
+    <span class="muted">队长：<strong style="color:var(--gold);">{{ (lu.captain_name_cn or lu.captain_name) | cn_name }}</strong>（{{ lu.captain_slot | slot_cn }} · ×1.5 加成 +{{ '%.2f'|format(lu.captain_bonus_power) }}）</span>
+    {% if not is_oracle %}
+      {% if lu.backup %}<span class="muted">备选队长 · {{ lu.backup }}</span>{% endif %}
+      {% if lu.strategy_note %}<span class="badge badge-blue">{{ lu.strategy_note }}</span>{% endif %}
+      {% if lu.has_questionable %}
+        <span class="badge badge-warn">含出战成疑(GTD)球员 · 建议赛前复核</span>
+      {% endif %}
+      {% for p in lu.slots if p.play_probability is defined and (p.play_probability < 0.85 or p.projected_minutes < 10) %}
+        <span class="badge badge-warn">{{ p.name_cn }} · 预计出战 {{ '%.0f%%'|format(100*p.play_probability) }} · 期望 {{ '%.1f'|format(p.projected_minutes) }} 分钟</span>
+      {% else %}
+        {% if not lu.has_questionable %}<span class="badge badge-win">无出战成疑标记</span>{% endif %}
+      {% endfor %}
+    {% endif %}
+  </div>
+  <div style="display:flex; align-items:baseline; gap:18px;">
+    <div>
+      <span class="muted" style="font-size:11px;">{{ '赛后理论最高战力' if is_oracle else '预计总战力' }}</span>
+      <span class="num" style="font-size:28px; color:{{ '#7aa5ff' if is_oracle else 'var(--red-2)' }}; margin-left:6px;">{{ '%.2f'|format(lu.total_expected_power) }}</span>
+    </div>
+    <div>
+      <span class="muted" style="font-size:11px;">总工资</span>
+      <span class="num" style="font-size:22px; margin-left:6px;">{{ '{:,}'.format(lu.total_salary) }}</span>
+      <span class="muted" style="font-size:11px;">/ {{ '{:,}'.format(lu.salary_cap) }}（余 {{ '{:,}'.format(lu.remaining_cap) }}）</span>
+    </div>
+  </div>
+</div>
+
+<div class="nba-slot-grid">
+  {% for s in lu.slots %}
+  {% set disp_name = (s.name_cn or s.name) | cn_name %}
+  <div class="nba-slot-card {{ 'captain' if s.is_captain else '' }}">
+    <div class="nba-slot-top">
+      <span class="nba-pos-pill">{{ s.slot | slot_cn }}</span>
+      {% if s.is_captain %}
+        <span class="badge badge-mvp">★ 队长 ×1.5</span>
+      {% else %}
+        <span class="badge badge-neutral">{{ s.team_cn }}</span>
+      {% endif %}
+    </div>
+
+    <div class="nba-player-hero">
+      <div class="nba-portrait">
+        <img src="{{ s.headshot_url or ('/api/nba/headshot/' ~ s.player_id ~ '.png') }}" alt="{{ disp_name }}" loading="lazy">
+      </div>
+      <div class="nba-player-info">
+        <div class="nba-player-name" title="{{ disp_name }}">{{ disp_name }}</div>
+        <div class="nba-player-meta">
+          {% if s.is_captain %}<span>{{ s.team_cn }}</span>{% endif %}
+          <span>{{ player_position(s, updates, show_dual=true) }}</span>
+          {% if not is_oracle and s.availability == 'QUESTIONABLE' %}
+            <span class="badge badge-warn" title="{{ s.injury_comment }}">⚠ {{ s.injury_summary or '出战成疑' }}{% if s.play_probability and s.play_probability < 1 %} {{ '%.0f%%' % (s.play_probability * 100) }}{% endif %}</span>
+          {% elif not is_oracle and s.availability == 'RETURNING' %}
+            <span class="badge badge-blue">复出限时</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    {% if is_oracle and s.stats_line %}
+      <div class="nba-stats-line">{{ s.stats_line }}</div>
+    {% elif not is_oracle and s.factor_tags %}
+      <div class="nba-factor-tags">
+        {% for tag in s.factor_tags[:2] %}
+          <span class="nba-factor-pill {{ 'neg' if '-' in tag else 'pos' }}">{{ tag }}</span>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <div class="nba-slot-metrics">
+      <div>
+        <div class="nba-metric-lbl">{{ ('×1.5 实得' if s.is_captain else '赛后实得') if is_oracle else ('×1.5 战力' if s.is_captain else '预计战力') }}</div>
+        <div class="nba-metric-val" style="color:{{ 'var(--gold)' if s.is_captain else 'var(--win)' }};">{{ '%.2f'|format(s.effective_power) }}</div>
+        <div class="muted" style="font-size:11px;">{{ ('基础 ' ~ ('%.2f'|format(s.expected_power))) if is_oracle else ('近10场 ' ~ ('%.1f'|format(s.l10_avg_power))) }}</div>
+      </div>
+      <div>
+        <div class="nba-metric-lbl">工资 ({{ '实盘' if s.salary_source == 'manual_override' else '推算' }})</div>
+        <div class="nba-metric-val">{{ '{:,}'.format(s.salary) }}</div>
+        <div class="muted" style="font-size:11px;">队近10均 {{ '%.2f'|format(s.team_l10_avg_power) }} ({{ s.team_l10_games_played }}/10)</div>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% if lu.summary_reason or not is_oracle %}
+{% set _copy_lines = [] %}
+{% if game_meta %}
+  {% set _t_str = (game_meta.tipoff_bjt[5:16] if game_meta.tipoff_bjt and game_meta.tipoff_bjt|length >= 16 else game_meta.slate_date) %}
+  {% set _matchup_title = game_meta.away_cn ~ ' @ ' ~ game_meta.home_cn %}
+  {% set _ = _copy_lines.append('🏀 ' ~ _t_str ~ ' ' ~ _matchup_title ~ '（2KOL2 今日NBA · ' ~ lu.label ~ '）') %}
+{% else %}
+  {% set _t_str = '' %}
+  {% set _matchup_title = '2KOL2 今日NBA' %}
+  {% set _ = _copy_lines.append('🏀 2KOL2 今日NBA · ' ~ lu.label) %}
+{% endif %}
+{% if not is_oracle and lu.pregame_brief %}
+  {% set _ = _copy_lines.append(lu.pregame_brief.text) %}
+{% endif %}
+{% set _slot_strs = [] %}
+{% for _s in lu.slots %}
+  {% set _nm = (_s.name_cn or _s.name) | cn_name %}
+  {% set _ = _slot_strs.append(_nm ~ ('（队长×1.5）' if _s.is_captain else '')) %}
+{% endfor %}
+{% set _ = _copy_lines.append('阵容：' ~ (_slot_strs | join('｜'))) %}
+{% set _ = _copy_lines.append('总工资：' ~ ('{:,}'.format(lu.total_salary)) ~ '（余 ' ~ ('{:,}'.format(lu.remaining_cap)) ~ '）｜预计战力：' ~ ('%.2f'|format(lu.total_expected_power))) %}
+{% if lu.summary_reason %}
+{% set _ = _copy_lines.append('') %}
+{% set _ = _copy_lines.append('推荐理由：') %}
+{% set _ = _copy_lines.append(lu.summary_reason) %}
+{% endif %}
+{% set _card_payload = lineup_card_payload(game_meta, lu, updates) %}
+<div class="nba-reason-bar">
+  <div class="nba-reason-body">
+    {% if lu.summary_reason %}
+    <span class="nba-reason-tag">{{ '复盘总结' if is_oracle else '推荐理由' }}</span>
+    <span class="nba-reason-text">{{ lu.summary_reason }}</span>
+    {% endif %}
+  </div>
+</div>
+{% if not is_oracle %}
+<div class="toolbar lineup-share">
+  <button type="button" class="btn btn-sm nba-copy-btn" data-copy-text="{{ _copy_lines | join('\n') | e }}" onclick="copyHupuPost(this)">复制虎扑发帖文案</button>
+  <button type="button" class="btn btn-sm nba-copy-btn" data-card-payload="{{ _card_payload | tojson | forceescape }}" onclick="copyHupuCardImage(this, false)">复制卡片图片</button>
+  <button type="button" class="btn btn-sm" onclick="copyHupuCardImage(this, true)">下载图片</button>
+</div>
+{% endif %}
+{% if not is_oracle and allow_submit and game_meta %}
+<div class="nba-lineup-actions-src" data-actions-for-game="{{ game_meta.game_key }}" data-actions-pane-id="lu-{{ lineup_index }}" style="display:none; gap:8px; flex-wrap:wrap; align-items:center;">
+  {% if not game_meta.locked %}
+    {% set _off = game_meta.official_meta or {} %}
+    {% if _off.get('already_submitted') %}
+      <span class="badge badge-win" title="官方活动页已参与本场竞猜">✓ 官方已提交</span>
+    {% else %}
+      <form method="post" action="{{ url_for('nba_daily_submit_official') }}" style="margin:0; display:inline-flex; gap:6px;" onsubmit="return confirm('确认将 {{ game_meta.away_cn }} @ {{ game_meta.home_cn }} 的【{{ lu.label }}】阵容（队长：{{ (lu.captain_name_cn or lu.captain_name) | cn_name }}，总工资 {{ '{:,}'.format(lu.total_salary) }}）正式提交到 2KOL2 官方活动？将消耗 1 张竞猜券。');">
+        <input type="hidden" name="slate_date" value="{{ game_meta.slate_date }}">
+        <input type="hidden" name="game_key" value="{{ game_meta.game_key }}">
+        <input type="hidden" name="lineup_index" value="{{ lineup_index }}">
+        <input type="hidden" name="draft_only" value="0">
+        <button type="submit" class="btn btn-primary btn-sm" data-loading="正在校验官方池并提交阵容…">提交到官方活动</button>
+      </form>
+    {% endif %}
+    <form method="post" action="{{ url_for('nba_daily_submit_official') }}" style="margin:0; display:inline-flex;">
+      <input type="hidden" name="slate_date" value="{{ game_meta.slate_date }}">
+      <input type="hidden" name="game_key" value="{{ game_meta.game_key }}">
+      <input type="hidden" name="lineup_index" value="{{ lineup_index }}">
+      <input type="hidden" name="draft_only" value="1">
+      <button type="submit" class="btn btn-sm" title="仅保存到官方草稿，不消耗竞猜券" data-loading="正在暂存草稿…">暂存官方草稿</button>
+    </form>
+  {% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% endmacro %}
+
+{% macro render_review_eval(ev, title_tag) %}
+<div style="margin-bottom:16px;">
+  <div class="card-head" style="margin-bottom:10px;">
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <span class="badge badge-accent">{{ title_tag }}</span>
+      <span class="muted">队长：<strong style="color:var(--gold);">{{ ev.captain_name_cn | cn_name }}</strong>（{{ ev.captain_slot | slot_cn }}）</span>
+      {% if ev.dnp_count > 0 %}
+        <span class="badge badge-loss">临场缺阵 {{ ev.dnp_count }} 人</span>
+      {% else %}
+        <span class="badge badge-win">5 人全部登场</span>
+      {% endif %}
+    </div>
+    <div style="display:flex; align-items:baseline; gap:12px;">
+      <span class="muted" style="font-size:12px;">推荐预计 {{ '%.2f'|format(ev.predicted_total) }}</span>
+      <span class="num" style="font-size:24px; color:var(--win);">实得 {{ '%.2f'|format(ev.actual_total) }}</span>
+      <span class="{{ 'nba-delta-pos' if ev.delta_total >= 0 else 'nba-delta-neg' }}" style="font-size:13px;">
+        ({{ '%+.2f'|format(ev.delta_total) }})
+      </span>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>位置</th>
+          <th>球员</th>
+          <th>球队</th>
+          <th>工资</th>
+          <th>赛后真实技术统计</th>
+          <th>推荐预计</th>
+          <th>赛后实得</th>
+          <th>偏差</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for sl in ev.slots %}
+        {% set cname = (sl.name or sl.name_cn) | cn_name %}
+        <tr class="{{ 'row-me' if sl.is_captain else '' }}">
+          <td><strong style="color:{{ 'var(--gold)' if sl.is_captain else 'var(--red-2)' }};">{{ sl.slot | slot_cn }}</strong></td>
+          <td>
+            <div class="player-cell">
+              <div class="nba-avatar-sm"><img src="{{ sl.headshot_url or ('/api/nba/headshot/' ~ sl.player_id ~ '.png') }}" alt="{{ cname }}" loading="lazy"></div>
+              <div>
+                <strong>{{ cname }}</strong>
+                {% if sl.is_captain %}<span class="badge badge-mvp" style="margin-left:6px;">★ 队长×1.5</span>{% endif %}
+              </div>
+            </div>
+          </td>
+          <td>{{ sl.team_cn }}</td>
+          <td class="n">{{ '{:,}'.format(sl.salary) }}</td>
+          <td class="nba-stats-line">
+            {% if not sl.played %}
+              <span class="badge badge-loss">未出场 (DNP)</span>
+            {% else %}
+              {{ sl.stats_line }}
+            {% endif %}
+          </td>
+          <td class="n muted">{{ '%.2f'|format(sl.predicted_effective) }}</td>
+          <td class="n" style="color:{{ 'var(--gold)' if sl.is_captain else 'var(--win)' }};">{{ '%.2f'|format(sl.actual_effective) }}</td>
+          <td class="n {{ 'nba-delta-pos' if sl.delta >= 0 else 'nba-delta-neg' }}">{{ '%+.2f'|format(sl.delta) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro render_loss(loss) %}
+  <div class="nba-context nba-loss">
+    <strong>距最优 {{ '%.2f'|format(loss.total) }}</strong>
+    <span>队长 {{ '%.2f'|format(loss.captain) }}</span>
+    <span>缺阵补位约 {{ '%.2f'|format(loss.absence) }}</span>
+    <span>其余选人 {{ '%.2f'|format(loss.selection) }}</span>
+    <small>先比较原阵容最佳队长，再按剩余工资估算同位置替补。</small>
+  </div>
+{% endmacro %}
+{% block content %}
+<div id="nba-top-progress" class="nba-top-progress" aria-hidden="true"></div>
+<div id="nba-loading-toast" class="nba-loading-toast" role="status" aria-live="polite">
+  <span class="nba-spinner" id="nba-toast-spinner"></span>
+  <span id="nba-toast-text">正在处理请求…</span>
+  <span id="nba-toast-timer" class="nba-toast-timer"></span>
+</div>
+
+<div class="page-head reveal">
+  <div>
+    <span class="eyebrow">2KOL2 · Today's NBA Optimizer & Post-Game Review</span>
+    <h1 class="page-title">NBA Daily<small>10万工资帽 · 2后卫 / 2前锋 / 1中锋（G / F / C / G/F / F/C）· {{ nba_cfg.schedule.daily_time }} 定时预测 · {{ nba_cfg.schedule.review_time }} 复盘补查</small></h1>
+  </div>
+  <div class="toolbar">
+    <form method="get" action="{{ url_for('nba_daily') }}" style="display:flex; gap:8px; align-items:center;" data-loading="正在切换日期…">
+      <input type="text" name="date" value="{{ slate_date }}" placeholder="YYYY-MM-DD" style="width:126px; height:36px; line-height:34px;">
+      <button class="btn btn-sm" type="submit" data-loading="正在切换日期…">切换日期</button>
+    </form>
+    <form method="post" action="{{ url_for('nba_daily_sync') }}" style="margin:0;">
+      <input type="hidden" name="slate_date" value="{{ slate_date }}">
+      <button class="btn btn-sm" type="submit" data-loading="正在从 ESPN 同步赛程…">同步赛程</button>
+    </form>
+    <form method="post" action="{{ url_for('nba_daily_review') }}" style="margin:0;">
+      <input type="hidden" name="slate_date" value="{{ slate_date }}">
+      <button class="btn btn-sm" type="submit" style="border-color:rgba(42,109,255,0.45); color:#8ab1ff;" data-loading="正在拉取完赛数据并生成复盘…">复盘当日完赛</button>
+    </form>
+    <form method="post" action="{{ url_for('nba_daily_refresh') }}" style="margin:0;">
+      <input type="hidden" name="slate_date" value="{{ slate_date }}">
+      <button class="btn btn-primary btn-sm" type="submit" data-loading="正在刷新全部已选比赛的伤病与推荐阵容…">更新全部推荐 {{ arrow() }}</button>
+    </form>
+  </div>
+</div>
+
+{% if available_dates|length > 1 %}
+<div class="nba-date-pills reveal" style="margin-bottom:16px;">
+  <span class="muted" style="font-size:12px;">快速切换日期：</span>
+  {% for d in available_dates[:7] %}
+    <a href="{{ url_for('nba_daily', date=d) }}" class="tag-chip {{ 'good' if d == slate_date else '' }}" style="text-decoration:none;">
+      {{ d }}{{ ' (明日T+1)' if d == tomorrow_bjt and d != today_bjt else (' (今日)' if d == today_bjt else '') }}
+    </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<section class="nba-share reveal" aria-label="预测分享" data-url="{{ url_for('nba_daily_hupu') }}"
+         data-date="{{ slate_date }}" data-digest="{{ prediction.digest }}" data-all="{{ show_all_games|int }}">
+  <div class="toolbar">
+    <strong>预测分享</strong>
+    <span class="muted">{{ slate_date }} · {{ prediction.games }} 场 · {{ prediction.lineups }} 套阵容</span>
+    <button class="btn btn-sm nba-copy-btn" type="button" data-share-rich title="复制全部文案和卡片，每场最多两套"
+            {{ 'disabled' if not prediction.text }}>一键分享今日预测 · 图文</button>
+    <button class="btn btn-sm btn-primary" type="button" id="hupu-preview" {{ 'disabled' if not prediction.text }}>虎扑发帖 {{ arrow() }}</button>
+    <label class="check"><input id="hupu-schedule" type="checkbox" {{ 'checked' if nba_cfg.schedule.hupu_enabled }}>
+      每天 10:00 {{ '接口发帖' if hupu_configured else '生成图文稿，授权后自动发布' }}（北京时间 · {{ '次日' if nba_cfg.schedule.predict_day_offset == 1 else '当日' }}比赛）</label>
+    <button type="button" class="btn btn-sm" data-hupu="check">检查虎扑接口</button>
+  </div>
+  {% if not hupu_configured %}<p class="muted">未配置虎扑接口授权，可直接复制图文。取得授权后，在本机运行 <code>python3 tools/hupu_config.py</code>。</p>{% endif %}
+  {% if prediction.incomplete %}<p>待补全推荐 · {{ prediction.incomplete|join('、') }}。复制仅含已有阵容。</p>{% endif %}
+  <div role="status" id="hupu-status">{% if hupu_record %}{{ hupu_record.started_at[5:16]|replace('T',' ') }} ·
+    {% if hupu_record.status == 'ok' %}<a href="{{ hupu_record.message }}" target="_blank" rel="noopener">已发布，查看帖子</a>
+    {% else %}{{ hupu_record.message }}{% endif %}{% endif %}</div>
+</section>
+<dialog id="hupu-dialog" aria-labelledby="hupu-title">
+  <div class="toolbar">
+    <strong id="hupu-title">虎扑 · NBA2KOL2 专区</strong>
+    <span class="muted">{{ prediction.games }} 场 · {{ prediction.lineups }} 套阵容 · {{ prediction.text|length }} 字符</span>
+    <button type="button" class="btn btn-sm" onclick="this.closest('dialog').close()">关闭</button>
+  </div>
+  <pre id="prediction-text" hidden>{{ prediction.text }}</pre>
+  <div id="prediction-preview" tabindex="0">
+    <strong>{{ prediction.title }}</strong>
+    {% for section in prediction.sections %}
+    <article data-game="{{ section.game }}" data-index="{{ section.index }}">
+      <div>{{ section.text }}</div>
+      <img alt="{{ section.game }} · {{ section.label }}阵容卡片" hidden>
+      <button class="btn btn-sm nba-copy-btn" type="button" data-preview-copy>复制卡片图片</button>
+    </article>
+    {% endfor %}
+  </div>
+  <div class="toolbar">
+    <span class="muted" id="share-message" role="status">{% if hupu_record and hupu_record.status not in ('failed', 'draft') %}本期已处理，请查看发布记录。
+      {% elif not can_post or prediction.incomplete %}仅可发布完整且未截止的赛前预测。
+      {% elif not hupu_configured %}缺少接口授权，已保留图文复制功能。
+      {% else %}将通过本机配置的虎扑接口账号公开发布。{% endif %}</span>
+    <button type="button" class="btn btn-sm" data-copy-target="prediction-text" onclick="copyHupuPost(this)">仅复制文案</button>
+    <button type="button" class="btn btn-sm" data-share-rich>复制图文</button>
+    <button type="button" class="btn btn-sm btn-primary" data-hupu="publish"
+      {{ 'disabled' if not hupu_configured or not can_post or not prediction.text or prediction.incomplete or (hupu_record and hupu_record.status not in ('failed', 'draft')) }}>确认发布 {{ arrow() }}</button>
+  </div>
+</dialog>
+
+{% if notice %}
+<div class="alert alert-ok reveal">
+  <span>✓ {{ notice }}</span>
+</div>
+{% endif %}
+{% if error %}
+<div class="alert alert-err reveal">
+  <span>! {{ error }}</span>
+</div>
+{% endif %}
+
+<section class="bento">
+  <!-- 左侧：待预测比赛直接勾选并一键预测（移除手动输入文本框） -->
+  <div class="shell span-7 reveal" style="--i:1">
+    <div class="core">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Daily Matchup Queue · {{ slate_date }}</span>
+          <h2 class="card-title">待预测比赛<span class="cn">直接勾选要预测的场次，点「设定并预测」即可出阵容</span></h2>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          {% if run_log %}
+            <span class="badge {{ 'badge-win' if run_log.status == 'ok' else 'badge-warn' }}">
+              推荐 {{ run_log.ran_at[11:16] }} · {{ run_log.games_count }} 场
+            </span>
+          {% endif %}
+          {% if review_run_log %}
+            <span class="badge badge-blue">
+              复盘 {{ review_run_log.ran_at[11:16] }} · {{ review_run_log.games_count }} 场
+            </span>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if official_status and official_status.session_valid == false %}
+      <div style="margin-bottom:12px; padding:10px 12px; border-radius:10px; border:1px solid var(--loss); background:rgba(239,68,68,0.10); color:var(--loss); font-size:12px;">
+        <strong>⚠ 官方 QQ 登录态已过期：</strong>{{ official_status.session_error or '请在 ego-browser 重新扫码登录活动页后运行 python3 tools/nba_official_sync.py --save-session' }}
+      </div>
+      {% endif %}
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <form method="post" action="{{ url_for('nba_daily_sync_official') }}" style="margin:0; display:inline-flex;">
+            <input type="hidden" name="slate_date" value="{{ slate_date }}">
+            <button class="btn btn-primary btn-sm" type="submit" data-loading="正在只读拉取官方活动场次与精确工资…">同步官方今日NBA活动比赛 {{ arrow() }}</button>
+          </form>
+          {% if official_status and official_status.tickets is not none %}
+            <span class="badge badge-blue">官方竞猜券：{{ official_status.tickets }}</span>
+          {% endif %}
+          {% if official_status and official_status.salary_verification and official_status.salary_verification.matched_players %}
+            {% set sv = official_status.salary_verification %}
+            <span class="badge {{ 'badge-win' if sv.mismatch_count == 0 else 'badge-warn' }}" title="10:00 官方更新工资后自动核验本地预估工资">
+              官方工资核验：{{ sv.exact_matches }}/{{ sv.matched_players }} 零误差{% if sv.mismatch_count %}（{{ sv.mismatch_count }} 处已对齐）{% endif %}
+            </span>
+          {% endif %}
+          <a class="btn btn-sm" href="{{ url_for('nba_review', date=slate_date) }}">比赛复盘</a>
+          <a class="btn btn-sm" href="{{ url_for('nba_profit') }}">收益复盘</a>
+          {% if nba_cfg.schedule.get('official_games_only', false) and not show_all_games %}
+            <span class="badge badge-win">仅展示官方活动比赛</span>
+            {% if all_games_count > games|length %}
+              <a class="muted" style="font-size:12px;" href="{{ url_for('nba_daily', date=slate_date, all_games=1) }}">展开全部 {{ all_games_count }} 场 NBA 赛程</a>
+            {% endif %}
+          {% elif show_all_games %}
+            <a class="muted" style="font-size:12px;" href="{{ url_for('nba_daily', date=slate_date) }}">切回仅看官方活动比赛</a>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if games %}
+      <form method="post" action="{{ url_for('nba_daily_set_games') }}" id="nba-queue-form" style="display:grid; gap:14px;">
+        <input type="hidden" name="slate_date" value="{{ slate_date }}">
+        <input type="hidden" name="mode" value="checkbox">
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <span class="muted" style="font-size:12px;">
+            当日赛程共 {{ games|length }} 场 · 已选 <strong id="nba-selected-count" style="color:var(--red-2);">{{ selected_games|length }}</strong> 场（参与定时推荐与复盘）
+          </span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-sm" type="button" onclick="toggleAllGames(true)" style="height:26px; padding:0 10px; font-size:11px;">全选</button>
+            <button class="btn btn-sm" type="button" onclick="toggleAllGames(false)" style="height:26px; padding:0 10px; font-size:11px;">清空</button>
+          </div>
+        </div>
+
+        <div class="nba-slate-chips">
+          {% for g in games %}
+          <label class="nba-game-chip {{ 'selected' if g.selected else '' }}">
+            <input type="checkbox" name="game_keys" value="{{ g.game_key }}" {{ 'checked' if g.selected else '' }} style="accent-color:var(--red);" onchange="onGameChipToggle(this)">
+            <strong>{{ g.away_cn }} @ {{ g.home_cn }}</strong>
+            {% if g.away_score is not none and g.home_score is not none %}
+              <span class="num" style="font-size:13px; color:var(--win);">{{ g.away_score }}:{{ g.home_score }}</span>
+            {% else %}
+              <span class="muted">{{ g.tipoff_bjt[11:16] if g.tipoff_bjt|length >= 16 else g.tipoff_bjt }}</span>
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+
+        <div class="toolbar" style="justify-content:flex-end; padding-top:10px; border-top:1px solid var(--line);">
+          <button class="btn btn-sm" type="submit" name="refresh_now" value="0" data-loading="正在保存勾选队列…">仅保存勾选</button>
+          <button class="btn btn-primary btn-sm" type="submit" name="refresh_now" value="1" data-loading="正在拉取伤病并预测阵容…">设定并预测 {{ arrow() }}</button>
+        </div>
+      </form>
+      {% else %}
+      <div style="padding:26px 14px; text-align:center; border:1px dashed var(--line-2); border-radius:14px; background:var(--bg-2);">
+        <p style="margin:0 0 12px; font-size:14px; color:var(--text-2);">{{ slate_date }} 尚未同步赛程，点击下方按钮即可拉取当日全部 NBA 对阵并勾选预测。</p>
+        <form method="post" action="{{ url_for('nba_daily_sync') }}" style="margin:0; display:inline-block;">
+          <input type="hidden" name="slate_date" value="{{ slate_date }}">
+          <button class="btn btn-primary btn-sm" type="submit" data-loading="正在从 ESPN 同步 {{ slate_date }} 赛程…">同步当日赛程 {{ arrow() }}</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- 右侧：每日 09:00 推荐 & 15:00 复盘定时策略 -->
+  <div class="shell span-5 reveal" style="--i:2">
+    <div class="core">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Auto Schedule & Injury Policy</span>
+          <h2 class="card-title">推荐与复盘设置</h2>
+        </div>
+        <span class="badge {{ 'badge-win' if nba_cfg.schedule.enabled else 'badge-neutral' }}">
+          {{ nba_cfg.schedule.daily_time }} · {{ nba_cfg.schedule.review_time or '15:00' }}
+        </span>
+      </div>
+
+      <form method="post" action="{{ url_for('nba_daily_schedule') }}" style="display:grid; gap:11px;">
+        <input type="hidden" name="slate_date" value="{{ slate_date }}">
+        <div class="field-grid" style="grid-template-columns: 1fr 1fr;">
+          <label class="field">
+            <span>每日推荐更新时间</span>
+            <input type="text" name="daily_time" value="{{ nba_cfg.schedule.daily_time }}" placeholder="09:00">
+          </label>
+          <label class="field">
+            <span>推荐目标日期</span>
+            {% set pred_off = nba_cfg.schedule.get('predict_day_offset', 1) %}
+            <select name="predict_day_offset">
+              <option value="1" {{ 'selected' if pred_off == 1 else '' }}>北京时间次日 (T+1)</option>
+              <option value="0" {{ 'selected' if pred_off == 0 else '' }}>北京时间当日 (T)</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-grid" style="grid-template-columns: 1fr 1fr;">
+          <label class="field">
+            <span>每日完赛复盘时间</span>
+            <input type="text" name="review_time" value="{{ nba_cfg.schedule.review_time or '15:00' }}" placeholder="15:00">
+          </label>
+          <label class="field">
+            <span>伤愈复出限时系数</span>
+            <input type="number" step="0.02" min="0.50" max="1.00" name="returning_minute_factor" value="{{ nba_cfg.injury_policy.get('returning_minute_factor', 0.78) }}">
+          </label>
+        </div>
+        <div class="field-grid" style="grid-template-columns:1fr 1fr">
+          <label class="field"><span>开赛前截止（分钟）</span><input type="number" min="0" max="180" name="lock_minutes" value="{{ nba_cfg.schedule.get('lock_minutes',0) }}"></label>
+          <label class="field"><span>预留工资</span><input type="number" min="0" max="85000" step="100" name="salary_reserve" value="{{ nba_cfg.rules.get('salary_reserve',0) }}"></label>
+        </div>
+        <div class="field-grid" style="grid-template-columns:1fr 1fr">
+          <label class="field"><span>每日自动提交时间</span><input type="text" name="auto_submit_time" value="{{ nba_cfg.schedule.get('auto_submit_time', '10:00') }}" placeholder="10:00"></label>
+          <label class="field"><span>当前自动提交状态</span><input type="text" value="{{ '已开启（每天 ' ~ nba_cfg.schedule.get('auto_submit_time', '10:00') ~ '）' if nba_cfg.schedule.get('auto_submit_enabled', false) else '未开启' }}" disabled></label>
+        </div>
+        <label class="check"><input type="checkbox" name="official_games_only" value="1" {{ 'checked' if nba_cfg.schedule.get('official_games_only', true) else '' }}>仅拉取并展示「今日NBA」官方活动中的比赛</label>
+        <label class="check"><input type="checkbox" name="auto_submit_enabled" value="1" {{ 'checked' if nba_cfg.schedule.get('auto_submit_enabled', false) else '' }}>每天固定 {{ nba_cfg.schedule.get('auto_submit_time', '10:00') }} 自动提交最优方案推荐（跳过已参与场次，券不足不自动买券）</label>
+        <label class="check"><input type="checkbox" name="live_enabled" value="1" {{ 'checked' if nba_cfg.schedule.get('live_enabled',true) else '' }}>启用定时推荐时，在截止前 180 / 60 / 15 分钟刷新</label>
+        <label class="check">
+          <input type="checkbox" name="enabled" value="1" {{ 'checked' if nba_cfg.schedule.enabled else '' }}>
+          每天 {{ nba_cfg.schedule.daily_time }} 自动刷新待预测比赛与最优阵容
+        </label>
+        <label class="check">
+          <input type="checkbox" name="review_enabled" value="1" {{ 'checked' if nba_cfg.schedule.get('review_enabled', true) else '' }}>
+          开赛两小时后检查完赛状态，{{ nba_cfg.schedule.review_time }} 集中补查，未完赛每 5 分钟重试
+        </label>
+        <label class="check">
+          <input type="checkbox" name="exclude_questionable_default" value="1" {{ 'checked' if nba_cfg.injury_policy.exclude_questionable_default else '' }}>
+          严格模式：连同出战成疑（GTD）球员也直接排除
+        </label>
+        <div class="toolbar" style="justify-content:space-between;">
+          <span class="muted" style="font-size:11px;">工资帽 {{ '{:,}'.format(nba_cfg.rules.salary_cap) }} · 队长 ×{{ nba_cfg.rules.captain_multiplier }}</span>
+          <button class="btn btn-sm" type="submit">保存策略</button>
+        </div>
+      </form>
+
+      <div class="muted" style="font-size:11px; margin-top:12px; padding-top:10px; border-top:1px solid var(--line);">
+        <div>命令行快捷设场与复盘：</div>
+        <code style="display:block; margin-top:6px; padding:6px 10px; white-space:pre-wrap; word-break:break-word;">python3 tools/nba_daily_cli.py set-games "马刺 vs 骑士" "掘金 vs 开拓者"</code>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% include 'nba_overview.html' %}
+{% if not selected_games %}
+<div class="shell reveal" style="--i:3; margin-bottom:18px;">
+  <div class="core empty">
+    <p style="font-size:16px; color:var(--text); margin:0 0 8px;">{{ slate_date }} 还没有选定待预测的 NBA 比赛</p>
+    <p class="muted" style="margin:0;">在上方赛程池中直接勾选你想竞猜的对阵，然后点击 <strong>设定并预测</strong>，系统将自动过滤伤病并求解 10 万工资帽内的 5 位置最优阵容。</p>
+  </div>
+</div>
+{% else %}
+  {% for g in selected_games %}
+  {% set rec = g.recommendation %}
+  {% set rev = g.review %}
+  <div data-key="{{ g.game_key }}" data-version="{{ g.last_refreshed_at }}|{{ g.reviewed_at }}" id="match-{{ g.game_key }}" class="shell reveal nba-match" style="--i:{{ loop.index + 2 }}; margin-bottom:18px;">
+    <div class="core">
+      <div class="scorebug" style="margin-bottom:14px;">
+        <div class="team home {{ 'lost' if (g.away_score is not none and g.home_score is not none and g.away_score < g.home_score) else '' }}">
+          <div>
+            <div class="team-tag">AWAY · 客队</div>
+            <div class="team-name">{{ g.away_cn }}</div>
+          </div>
+          {% if g.away_score is not none %}
+            <div class="team-score num" style="margin-left:auto;">{{ g.away_score }}</div>
+          {% endif %}
+        </div>
+        <div class="bug-mid">
+          <div class="bug-final">{{ 'FINAL' if rev else (g.tipoff_bjt[11:16] if g.tipoff_bjt|length >= 16 else 'TODAY') }}</div>
+          <div class="bug-sub">{{ g.game_status or g.slate_date }}</div>
+        </div>
+        <div class="team away {{ 'lost' if (g.away_score is not none and g.home_score is not none and g.home_score < g.away_score) else '' }}">
+          {% if g.home_score is not none %}
+            <div class="team-score num" style="margin-right:auto;">{{ g.home_score }}</div>
+          {% endif %}
+          <div style="text-align:right;">
+            <div class="team-tag">HOME · 主队</div>
+            <div class="team-name">{{ g.home_cn }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="toolbar" style="justify-content:space-between; margin-bottom:10px;">
+        <div class="muted" style="font-size:12px;">
+          {% if g.last_refreshed_at %}
+            推荐刷新：{{ g.last_refreshed_at }} · 可用 {{ rec.available_players|length if rec else 0 }} 人 · 已排除 {{ rec.excluded_players|length if rec else 0 }} 人
+          {% else %}
+            尚未抓取本场实时伤病与近 10 场战力数据
+          {% endif %}
+          {% if g.reviewed_at %}
+            · <strong style="color:#8ab1ff;">已复盘 {{ g.reviewed_at }}</strong>
+          {% endif %}
+        </div>
+        <div class="toolbar" style="flex-wrap:wrap; justify-content:flex-end; gap:8px;">
+          <div data-game-actions-host="{{ g.game_key }}" style="display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px;"></div>
+          <form method="post" action="{{ url_for('nba_daily_review') }}" style="margin:0;">
+            <input type="hidden" name="slate_date" value="{{ slate_date }}">
+            <input type="hidden" name="game_key" value="{{ g.game_key }}">
+            <button class="btn btn-sm" type="submit" style="border-color:rgba(42,109,255,0.45); color:#8ab1ff;" data-loading="正在复盘 {{ g.away_cn }} @ {{ g.home_cn }}…">{{ '重新复盘' if rev else '复盘本场' }}</button>
+          </form>
+          <form method="post" action="{{ url_for('nba_daily_refresh') }}" style="margin:0;">
+            <input type="hidden" name="slate_date" value="{{ slate_date }}">
+            <input type="hidden" name="game_key" value="{{ g.game_key }}">
+            <button class="btn btn-sm" type="submit" data-loading="正在刷新 {{ g.away_cn }} @ {{ g.home_cn }} 最新伤病与阵容…">刷新推荐</button>
+          </form>
+          <form method="post" action="{{ url_for('nba_daily_delete_game') }}" style="margin:0;">
+            <input type="hidden" name="slate_date" value="{{ slate_date }}">
+            <input type="hidden" name="game_key" value="{{ g.game_key }}">
+            <button class="btn btn-sm btn-danger" type="submit" data-loading="正在移除 {{ g.away_cn }} @ {{ g.home_cn }}…">移除</button>
+          </form>
+        </div>
+      </div>
+
+      {% if rec and rec.pregame_brief %}
+      {% set line = rec.vegas or {} %}
+      <div class="nba-reason-bar">
+        <div class="nba-reason-body">
+          <span class="nba-reason-tag">赛前前瞻</span>
+          {% if line.get('over_under') is not none %}
+            <span class="badge">总分 O/U {{ '%g'|format(line.over_under) }}</span>
+          {% endif %}
+          {% if line.get('home_spread') is not none %}
+            <span class="badge">让分 {{ g.home_cn }} {{ '%+g'|format(line.home_spread) }}</span>
+          {% endif %}
+          <div class="nba-reason-text">{{ rec.pregame_brief.text }}</div>
+        </div>
+      </div>
+      {% endif %}
+      {% if rec and rec.team_context %}
+        {% set away_ctx = rec.team_context.get(g.away_team) %}
+        {% set home_ctx = rec.team_context.get(g.home_team) %}
+        {% if away_ctx or home_ctx %}
+        <div class="nba-team-ctx-bar">
+          <div>
+            {% if away_ctx %}
+              <strong>{{ g.away_cn }}</strong>
+              <span class="muted">({{ away_ctx.wins }}胜{{ away_ctx.losses }}负 · 场均得 {{ away_ctx.ppg }} / 失 {{ away_ctx.opp_ppg }} · 净胜 {{ '%+.1f'|format(away_ctx.net_diff) }})</span>
+              {% if away_ctx.is_b2b %}<span class="badge badge-warn" style="margin-left:4px;">背靠背</span>{% endif %}
+            {% endif %}
+          </div>
+          <div>
+            {% if home_ctx %}
+              <strong>{{ g.home_cn }}(主)</strong>
+              <span class="muted">({{ home_ctx.wins }}胜{{ home_ctx.losses }}负 · 场均得 {{ home_ctx.ppg }} / 失 {{ home_ctx.opp_ppg }} · 净胜 {{ '%+.1f'|format(home_ctx.net_diff) }})</span>
+              {% if home_ctx.is_b2b %}<span class="badge badge-warn" style="margin-left:4px;">背靠背</span>{% endif %}
+            {% endif %}
+          </div>
+        </div>
+        {% endif %}
+      {% endif %}
+
+      {% if rec or rev %}
+        {% if g.position_updates %}
+          <p class="muted">已校正 {{ g.position_updates|length }} 名球员的可选位置，括号内为原记录。历史阵容和分数保留当时的计算结果。</p>
+        {% endif %}
+        {% if rec and rec.warning %}
+          <div class="alert alert-warn" style="margin-bottom:12px;">
+            <span class="alert-icon">!</span>
+            <span>{{ rec.warning }}</span>
+          </div>
+        {% endif %}
+
+        {% if rec %}
+        <div class="nba-context">
+          <span>截止 {{ g.deadline or '待定' }}</span>
+          <span>{% if g.frozen_at %}{{ '已冻结' if g.locked else '最近留档' }} {{ g.frozen_at }}{% else %}暂无可验证的赛前快照{% endif %}</span>
+          {% if rec.minutes %}{% for team,m in rec.minutes.items() %}<span>{{ team }} · {{ '%.1f'|format(m) }} 分钟</span>{% endfor %}{% endif %}
+          {% for u in rec.scenarios if u.conflict %}<span class="badge badge-warn">{{ u.name }} · 伤病信息冲突</span>{% endfor %}
+          <span>预留 {{ '{:,}'.format(rec.reserve or 0) }}</span>
+          {% if rec.changes %}<strong>{{ rec.changes|join(' · ') }}</strong>{% endif %}
+          {% if rec.starters is defined %}<span>首发信息 · {{ rec.starters|join('、') or '数据源暂未公布' }}</span>{% endif %}
+        </div>
+        {% if rec.strategies %}<p class="muted nba-explain">综合最优按期望战力排序。稳健仅选状态正常且出战估计至少 85% 的球员，比较 P20；冲榜比较 P90。各模拟 600 次，分位数表示战力分布，不代表排名。</p>{% endif %}
+        {% endif %}
+        {% if not rev and g.locked and g.original_lineup %}
+        <details class="drawer"><summary>查看已冻结的原始首选 · {{ g.frozen_at }}</summary>{{ render_lineup(g.original_lineup, {}, false, g) }}</details>
+        {% endif %}
+        {% if rec and rec.lineups and not rev %}
+          {% if not rec.safe_lineup %}<p class="muted">正常出战球员无法组成预算内的稳健阵容。</p>{% endif %}
+          {% if rec.lineups[0].remaining_cap < 1000 and not rec.fallback %}<p class="muted">没有可预留 1,000 的合法替换方案，请核对实盘工资。</p>{% endif %}
+        {% endif %}
+        {% set choices = lineup_choices(rec) %}
+        <div class="nba-tabs" data-game-tabs="{{ g.game_key }}">
+          {% if rev %}
+            <button type="button" class="nba-tab-btn review-tab active" onclick="switchLineup('{{ g.game_key }}', 'lu-review', this)">
+              📊 赛后数据复盘{% if rev.accuracy_pct is not none %}（达成率 {{ '%.1f'|format(rev.accuracy_pct) }}%）{% endif %}
+            </button>
+          {% endif %}
+          {% if rec and rec.lineups %}
+            {% for lu in choices %}
+              <button type="button" class="nba-tab-btn {{ 'active' if (loop.first and not rev) else '' }}" onclick="switchLineup('{{ g.game_key }}', 'lu-{{ loop.index0 }}', this)">
+                {{ lu.label }}（{{ '%.2f'|format(lu.total_expected_power) }}）
+              </button>
+            {% endfor %}
+          {% endif %}
+        </div>
+
+        <div style="margin-top:12px;">
+          {% if rev %}
+            <div data-game-pane="{{ g.game_key }}" data-pane-id="lu-review">
+              {% if g.original and g.original.primary_eval %}
+              <details class="drawer" open>
+                <summary>赛前原始推荐 · {{ g.frozen_at }} · 实得 {{ '%.2f'|format(g.original.primary_eval.actual_total) }}</summary>
+                {{ render_review_eval(g.original.primary_eval, '赛前冻结 · 实测') }}
+                {% if g.original.loss %}{{ render_loss(g.original.loss) }}{% endif %}
+              </details>
+              {% elif g.original_lineup %}
+                <details class="drawer"><summary>赛前原始推荐 · 待结算</summary>{{ render_lineup(g.original_lineup, {}, false, g) }}</details>
+              {% else %}
+                <p class="muted">缺少可验证的赛前快照，本场仅作模拟，不计入模型实测成绩。</p>
+              {% endif %}
+              <div class="alert alert-info" style="margin-bottom:14px; border-left:3px solid var(--blue);">
+                <span><strong>当前模型回测 · </strong>{{ rev.summary_verdict }}</span>
+              </div>
+
+              <div class="nba-review-kpis">
+                <div class="nba-rkpi">
+                  <div class="nba-rkpi-lbl">推荐首选赛后实得</div>
+                  <div class="nba-rkpi-val" style="color:var(--win);">{{ '%.2f'|format(rev.primary_eval.actual_total) if rev.primary_eval else '-' }}</div>
+                  <div class="nba-rkpi-sub">
+                    {% if rev.primary_eval %}
+                      推荐预计 {{ '%.2f'|format(rev.primary_eval.predicted_total) }}（<span class="{{ 'nba-delta-pos' if rev.primary_eval.delta_total >= 0 else 'nba-delta-neg' }}">{{ '%+.2f'|format(rev.primary_eval.delta_total) }}</span>）
+                    {% else %}无赛前推荐{% endif %}
+                  </div>
+                </div>
+                <div class="nba-rkpi">
+                  <div class="nba-rkpi-lbl">10万帽理论最优极限</div>
+                  <div class="nba-rkpi-val" style="color:#7aa5ff;">{{ '%.2f'|format(rev.oracle_lineup.total_expected_power) if rev.oracle_lineup else '-' }}</div>
+                  <div class="nba-rkpi-sub">
+                    {% if rev.oracle_lineup %}最佳队长：{{ (rev.oracle_lineup.captain_name_cn or rev.oracle_lineup.captain_name) | cn_name }}{% else %}-{% endif %}
+                  </div>
+                </div>
+                <div class="nba-rkpi">
+                  <div class="nba-rkpi-lbl">模型最优达成率</div>
+                  <div class="nba-rkpi-val" style="color:var(--gold);">{{ ('%.1f%%'|format(rev.accuracy_pct)) if rev.accuracy_pct is not none else '-' }}</div>
+                  <div class="nba-rkpi-sub">
+                    {% if rev.safe_accuracy_pct is not none %}稳健版达成率 {{ '%.1f%%'|format(rev.safe_accuracy_pct) }}{% else %}推荐实得 ÷ 理论最优{% endif %}
+                  </div>
+                </div>
+                <div class="nba-rkpi">
+                  <div class="nba-rkpi-lbl">命中理论最优人选</div>
+                  <div class="nba-rkpi-val">{{ rev.overlap_count }} <small style="font-size:15px; color:var(--muted);">/ 5</small></div>
+                  <div class="nba-rkpi-sub">{{ '★ 命中最佳队长' if rev.captain_hit else '未命中最佳队长' }}</div>
+                </div>
+              </div>
+
+              {% if rev.loss %}{{ render_loss(rev.loss) }}{% endif %}
+              {% if rev.primary_eval %}
+                {{ render_review_eval(rev.primary_eval, '推荐首选 · 赛后实测回溯') }}
+              {% endif %}
+
+              {% if rev.safe_eval %}
+                <details class="drawer" style="margin-bottom:14px;">
+                  <summary>查看稳健版回测（实得 {{ '%.2f'|format(rev.safe_eval.actual_total) }} 分）</summary>
+                  <div style="margin-top:10px;">
+                    {{ render_review_eval(rev.safe_eval, '稳健版 · 模拟回测') }}
+                  </div>
+                </details>
+              {% endif %}
+
+              {% if rev.upside_eval %}
+                <details class="drawer"><summary>查看冲榜版回测（实得 {{ '%.2f'|format(rev.upside_eval.actual_total) }} 分）</summary>
+                  {{ render_review_eval(rev.upside_eval, '冲榜版 · 模拟回测') }}
+                </details>
+              {% endif %}
+              {% if rev.oracle_lineup %}
+                <div style="margin-top:14px; padding-top:14px; border-top:1px solid var(--line);">
+                  <div class="eyebrow" style="margin-bottom:10px;">Hindsight Optimal · 赛后上帝视角 10 万帽理论最优 5 人</div>
+                  {{ render_lineup(rev.oracle_lineup, g.position_updates, is_oracle=true, game_meta=g) }}
+                </div>
+              {% endif %}
+
+              {% if rev.player_board %}
+              <section class="nba-player-board">
+                <h3>全队战力与工资</h3>
+                <p class="muted">高亮为本场理论最优阵容。赛后估算移出球队最早一场，加入本场基础战力，缺阵计 0。悬停查看明细，缺少窗口记录时显示 —。</p>
+                <div class="nba-board-grid">
+                  {% for team, label in [(g.away_team, g.away_cn), (g.home_team, g.home_cn)] %}
+                  {% set roster = rev.player_board | selectattr('team', 'equalto', team) | list %}
+                  <div class="table-wrap">
+                    <table>
+                      <caption>{{ label }} <span class="muted">{{ roster | selectattr('actual_power', 'number') | list | length }} 人出场</span></caption>
+                      <thead><tr><th>球员</th><th>位置</th><th>战力</th><th>本场工资</th><th>赛后估算</th></tr></thead>
+                      <tbody>
+                        {% for p in roster %}
+                        <tr class="{{ 'optimal' if p.optimal else '' }}">
+                          <td>{{ p.name | cn_name }}{% if p.optimal %} <small>最优</small>{% endif %}</td>
+                          <td class="muted">{{ p.positions or '—' }}</td>
+                          <td>{% if p.actual_power is not none %}<strong>{{ '%.2f'|format(p.actual_power) }}</strong>{% else %}<span class="muted">{{ p.status }}</span>{% endif %}</td>
+                          <td>{% if p.salary is not none %}<small class="muted">{{ '录入' if p.salary_source == 'manual_override' else '估算' }}</small> {{ '{:,}'.format(p.salary) }}{% else %}—{% endif %}</td>
+                          {% if p.next_salary is defined %}
+                          <td title="移出 {{ '%.2f'|format(p.removed_power) }}，加入 {{ '%.2f'|format(p.added_power) }}，新均值 {{ '%.3f'|format(p.next_team_average) }}">
+                            <strong>{{ '{:,}'.format(p.next_salary) }}</strong>
+                            <small class="{{ 'nba-delta-pos' if p.salary_change > 0 else ('nba-delta-neg' if p.salary_change < 0 else 'muted') }}">{{ '{:+,}'.format(p.salary_change) if p.salary_change else '持平' }}</small>
+                          </td>
+                          {% else %}<td class="muted">—</td>{% endif %}
+                        </tr>
+                        {% endfor %}
+                      </tbody>
+                    </table>
+                  </div>
+                  {% endfor %}
+                </div>
+              </section>
+              {% endif %}
+
+              {% if rev.top_value %}
+                <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--line);">
+                  <div class="muted" style="font-size:12px; margin-bottom:8px;">本场高性价比黑马 Top 5（真实战力 / 万元工资）：</div>
+                  <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                    {% for v in rev.top_value %}
+                    <span class="tag-chip good">
+                      {{ (v.name_cn or v.name) | cn_name }}（{{ v.team_cn }}）· 实得 {{ '%.1f'|format(v.actual_power) }} / {{ '{:,}'.format(v.salary) }}（{{ '%.1f'|format(v.value_per_10k) }}/万）
+                    </span>
+                    {% endfor %}
+                  </div>
+                </div>
+              {% endif %}
+
+              {% if g.model_hupu %}
+              <div class="nba-reason-bar" style="margin-top:12px;">
+                <div class="nba-reason-body">
+                  <span class="nba-reason-tag">复盘总结</span>
+                  <div class="nba-reason-text" style="display:grid; gap:6px; margin-top:4px;">
+                    {% for b in (g.model_hupu.summary_bullets or [g.model_hupu.one_liner]) %}
+                      {% set _clean = b[2:] if b.startswith('• ') else b %}
+                      {% if '：' in _clean %}
+                        {% set _head, _body = _clean.split('：', 1) %}
+                        <div><strong style="color:var(--gold);">• {{ _head }}：</strong>{{ _body }}</div>
+                      {% else %}
+                        <div>{{ b }}</div>
+                      {% endif %}
+                    {% endfor %}
+                  </div>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; flex-shrink:0;">
+                  <button type="button" class="btn btn-sm nba-copy-btn" data-copy-text="{{ g.model_hupu.hupu_text | e }}" onclick="copyHupuPost(this)">复制虎扑复盘文案</button>
+                  <button type="button" class="btn btn-sm nba-copy-btn" data-card-payload="{{ g.model_hupu.card_payload | tojson | forceescape }}" onclick="copyHupuCardImage(this, false)">复制复盘卡片</button>
+                  <button type="button" class="btn btn-sm nba-copy-btn" data-card-payload="{{ g.model_hupu.card_payload | tojson | forceescape }}" onclick="copyHupuCardImage(this, true)">下载图片</button>
+                  <a class="btn btn-sm" href="{{ url_for('nba_review', date=slate_date) }}">进入比赛复盘页 →</a>
+                </div>
+              </div>
+              {% endif %}
+            </div>
+          {% endif %}
+
+          {% if rec and rec.lineups %}
+            {% for lu in choices %}
+              <div data-game-pane="{{ g.game_key }}" data-pane-id="lu-{{ loop.index0 }}" style="{{ '' if (loop.first and not rev) else 'display:none;' }}">
+                {{ render_lineup(lu, g.position_updates, false, g, loop.index0, true) }}
+              </div>
+            {% endfor %}
+          {% endif %}
+        </div>
+
+        {% if rec %}
+          {% include 'nba_rotation.html' %}
+          <!-- 已排除的伤病/缺阵球员清单 -->
+          {% set inj_excluded = rec.excluded_players | selectattr('availability', 'in', ['OUT', 'DOUBTFUL']) | list %}
+          {% set dnp_excluded = rec.excluded_players | selectattr('availability', 'equalto', 'DNP_RECENT') | list %}
+          <details class="drawer">
+            <summary>
+              已排除不可出战名单（伤病/停赛 {{ inj_excluded|length }} 人 · 近期DNP/边缘 {{ dnp_excluded|length }} 人）
+              {% if inj_excluded %}
+                <span class="muted" style="font-size:11px;">— {% for p in inj_excluded[:5] %}{{ (p.name_cn or p.name) | cn_name }}{{ '、' if not loop.last else '' }}{% endfor %}{{ ' 等' if inj_excluded|length > 5 else '' }}</span>
+              {% endif %}
+            </summary>
+            <div class="table-wrap" style="margin-top:10px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>球员</th>
+                    <th>球队</th>
+                    <th>位置</th>
+                    <th>状态</th>
+                    <th>排除原因</th>
+                    <th>临场干预</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for p in rec.excluded_players %}
+                  {% set pname_cn = (p.name_cn or p.name) | cn_name %}
+                  <tr>
+                    <td>
+                      <div class="player-cell">
+                        <div class="nba-avatar-sm"><img src="{{ p.headshot_url or ('/api/nba/headshot/' ~ p.player_id ~ '.png') }}" alt="{{ pname_cn }}" loading="lazy"></div>
+                        <strong>{{ pname_cn }}</strong>
+                      </div>
+                    </td>
+                    <td>{{ p.team_cn }}</td>
+                    <td>{{ player_position(p, g.position_updates) }}</td>
+                    <td><span class="badge {{ 'badge-loss' if p.availability in ('OUT', 'DOUBTFUL') else 'badge-neutral' }}">{{ p.injury_status or p.availability }}</span></td>
+                    <td style="white-space:normal; max-width:420px; font-size:12px; color:var(--muted);">{{ p.exclude_reason }}</td>
+                    <td>
+                      <form method="post" action="{{ url_for('nba_daily_override') }}" class="nba-inline-form">
+                        <input type="hidden" name="slate_date" value="{{ slate_date }}">
+                        <input type="hidden" name="game_key" value="{{ g.game_key }}">
+                        <input type="hidden" name="player_id" value="{{ p.player_id }}">
+                        <input type="hidden" name="player_name" value="{{ p.name }}">
+                        <input type="hidden" name="team" value="{{ p.team }}">
+                        <input type="hidden" name="l10_avg_power" value="{{ p.team_l10_avg_power }}">
+                        <input type="hidden" name="override_status" value="active">
+                        <button class="btn btn-sm" type="submit" style="height:26px; font-size:11px;">标记复出</button>
+                      </form>
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </details>
+
+          <!-- 全员候选池与临场出战干预 -->
+          <details class="drawer">
+            <summary>查看双方全部可用球员（{{ rec.available_players|length }} 人）· 临场出战干预 / 位置调整</summary>
+            <div class="table-wrap" style="margin-top:10px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>球员</th>
+                    <th>球队</th>
+                    <th>位置</th>
+                    <th>出战</th>
+                    <th>预计分钟</th>
+                    <th>队近10均</th>
+                    <th>出战场均</th>
+                    <th>预计战力</th>
+                    <th>当前工资</th>
+                    <th>性价比/万</th>
+                    <th>临场干预</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for p in rec.available_players %}
+                  {% set pname_cn = (p.name_cn or p.name) | cn_name %}
+                  <tr>
+                    <td>
+                      <div class="player-cell">
+                        <div class="nba-avatar-sm"><img src="{{ p.headshot_url or ('/api/nba/headshot/' ~ p.player_id ~ '.png') }}" alt="{{ pname_cn }}" loading="lazy"></div>
+                        <strong>{{ pname_cn }}</strong>
+                      </div>
+                    </td>
+                    <td>{{ p.team_cn }}</td>
+                    <td><code>{{ player_position(p, g.position_updates) }}</code></td>
+                    <td>
+                      {% if p.availability == 'QUESTIONABLE' %}
+                        <span class="badge badge-warn" title="{{ p.injury_comment }}">{{ p.injury_summary or '出战成疑' }}{% if p.play_probability and p.play_probability < 1 %} {{ '%.0f%%' % (p.play_probability * 100) }}{% endif %}</span>
+                      {% elif p.availability == 'RETURNING' %}
+                        <span class="badge badge-blue">复出限时</span>
+                      {% elif p.play_probability < 0.85 %}
+                        <span class="badge badge-warn">轮换风险 {{ '%.0f%%'|format(100*(1-p.play_probability)) }}</span>
+                      {% else %}
+                        <span class="badge badge-win">可用</span>
+                      {% endif %}
+                    </td>
+                    <td class="n">{{ '%.1f'|format(p.projected_minutes) }}<span class="muted" style="font-size:11px;">分</span></td>
+                    <td class="n">{{ '%.2f'|format(p.team_l10_avg_power) }} <span class="muted" style="font-size:11px;">({{ p.team_l10_games_played }}/10)</span></td>
+                    <td class="n">{{ '%.1f'|format(p.l10_avg_power) }}</td>
+                    <td class="n" style="color:var(--win);">{{ '%.1f'|format(p.expected_power) }}</td>
+                    <td class="n">
+                      {{ '{:,}'.format(p.salary) }}
+                      <span class="muted" style="font-size:11px;">{{ '实盘' if p.salary_source == 'manual_override' else '推算' }}</span>
+                    </td>
+                    <td class="n">{{ '%.1f'|format(p.value_per_10k) }}</td>
+                    <td>
+                      <form method="post" action="{{ url_for('nba_daily_override') }}" class="nba-inline-form">
+                        <input type="hidden" name="slate_date" value="{{ slate_date }}">
+                        <input type="hidden" name="game_key" value="{{ g.game_key }}">
+                        <input type="hidden" name="player_id" value="{{ p.player_id }}">
+                        <input type="hidden" name="player_name" value="{{ p.name }}">
+                        <input type="hidden" name="team" value="{{ p.team }}">
+                        <input type="hidden" name="l10_avg_power" value="{{ p.team_l10_avg_power }}">
+                        {% if p.override_salary %}<input type="hidden" name="override_salary" value="{{ p.override_salary }}">{% endif %}
+                        {% set ov_pos_str = p.override_positions | join('/') %}
+                        <select name="override_positions" style="width:76px;">
+                          <option value="" {{ 'selected' if not ov_pos_str else '' }}>自动位</option>
+                          <option value="G" {{ 'selected' if ov_pos_str == 'G' else '' }}>G 后卫</option>
+                          <option value="F" {{ 'selected' if ov_pos_str == 'F' else '' }}>F 前锋</option>
+                          <option value="C" {{ 'selected' if ov_pos_str == 'C' else '' }}>C 中锋</option>
+                          <option value="G/F" {{ 'selected' if ov_pos_str == 'G/F' else '' }}>G/F</option>
+                          <option value="F/C" {{ 'selected' if ov_pos_str == 'F/C' else '' }}>F/C</option>
+                        </select>
+                        <select name="override_status" style="width:74px;">
+                          <option value="" {{ 'selected' if not p.override_status else '' }}>自动</option>
+                          <option value="active" {{ 'selected' if p.override_status == 'active' else '' }}>确认打</option>
+                          <option value="out" {{ 'selected' if p.override_status == 'out' else '' }}>强制排除</option>
+                        </select>
+                        <button class="btn btn-sm" type="submit" style="height:30px; padding:0 10px;">应用重算</button>
+                      </form>
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        {% endif %}
+      {% else %}
+        <div class="alert alert-info" style="margin:0;">尚未刷新本场数据，请点击右侧“刷新推荐”或顶部“更新全部推荐”。</div>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+{% endif %}
+
+<div id="nba-update" role="status" hidden><span></span> <button class="btn btn-sm" type="button" onclick="location.reload()">刷新查看</button></div>
+<script>
+{% if selected_games and slate_date >= today_bjt %}
+async function checkNbaChanges() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch({{ url_for('nba_live_status', date=slate_date)|tojson }}, {cache:'no-store'});
+    if (!res.ok) return;
+    const state = await res.json();
+    const banner = document.getElementById('nba-update');
+    const changes = [];
+    if (state.hupu_status !== {{ (hupu_record.status if hupu_record else none)|tojson }}) {
+      changes.push('虎扑发布状态已更新');
+    }
+    for (const g of state.games) {
+      const card = document.getElementById('match-' + g.game_key);
+      if (card && card.dataset.version !== g.last_refreshed_at + '|' + g.reviewed_at) {
+        changes.push(g.game_key + ' 已更新 ' + g.changes.join(' · '));
+      }
+    }
+    if (state.retry.length) changes.push('有任务待补查，下次检查 ' + state.retry.at(-1).retry_at.slice(11,16));
+    banner.querySelector('span').textContent = changes.join(' / ');
+    banner.hidden = !changes.length;
+  } catch { /* 保留当前页面，等待下次轮询 */ }
+}
+setInterval(checkNbaChanges, 30000);
+document.addEventListener('visibilitychange', checkNbaChanges);
+{% endif %}
+function syncGameActionsToolbar(gameKey, activePaneId) {
+  var host = document.querySelector('[data-game-actions-host="' + gameKey + '"]');
+  if (!host) return;
+  host.querySelectorAll('[data-actions-for-game="' + gameKey + '"]').forEach(function (el) {
+    el.style.display = el.getAttribute('data-actions-pane-id') === activePaneId ? 'inline-flex' : 'none';
+  });
+}
+
+(function mountLineupActionsToToolbar() {
+  document.querySelectorAll('[data-game-actions-host]').forEach(function (host) {
+    var gk = host.getAttribute('data-game-actions-host');
+    document.querySelectorAll('[data-actions-for-game="' + gk + '"]').forEach(function (src) {
+      host.appendChild(src);
+    });
+    var visiblePane = null;
+    document.querySelectorAll('[data-game-pane="' + gk + '"]').forEach(function (p) {
+      if (p.style.display !== 'none') visiblePane = p.getAttribute('data-pane-id');
+    });
+    syncGameActionsToolbar(gk, visiblePane || 'lu-0');
+  });
+})();
+
+function switchLineup(gameKey, paneId, btn) {
+  document.querySelectorAll('[data-game-pane="' + gameKey + '"]').forEach(function (el) {
+    el.style.display = el.getAttribute('data-pane-id') === paneId ? '' : 'none';
+  });
+  var bar = btn.parentElement;
+  if (bar) {
+    bar.querySelectorAll('.nba-tab-btn').forEach(function (b) { b.classList.remove('active'); });
+  }
+  btn.classList.add('active');
+  syncGameActionsToolbar(gameKey, paneId);
+}
+
+function updateSelectedGameCount() {
+  var form = document.getElementById('nba-queue-form');
+  if (!form) return;
+  var checked = form.querySelectorAll('input[name="game_keys"]:checked').length;
+  var el = document.getElementById('nba-selected-count');
+  if (el) el.textContent = String(checked);
+}
+
+function onGameChipToggle(cb) {
+  var label = cb.closest('.nba-game-chip');
+  if (label) label.classList.toggle('selected', cb.checked);
+  updateSelectedGameCount();
+}
+
+function toggleAllGames(checked) {
+  var form = document.getElementById('nba-queue-form');
+  if (!form) return;
+  form.querySelectorAll('input[name="game_keys"]').forEach(function (cb) {
+    cb.checked = checked;
+    var label = cb.closest('.nba-game-chip');
+    if (label) label.classList.toggle('selected', checked);
+  });
+  updateSelectedGameCount();
+}
+
+</script>
+<script src="{{ url_for('static', filename='hupu_card.js') }}"></script>
+<script src="{{ url_for('static', filename='nba_share.js') }}"></script>
+<script>
+
+(function initGlobalFeedback() {
+  var progressBar = document.getElementById('nba-top-progress');
+  var toast = document.getElementById('nba-loading-toast');
+  var toastSpinner = document.getElementById('nba-toast-spinner');
+  var toastText = document.getElementById('nba-toast-text');
+  var toastTimer = document.getElementById('nba-toast-timer');
+  var timerId = null;
+  var warnTimeoutId = null;
+  var lastClickedBtn = null;
+
+  function showLoading(msg) {
+    if (warnTimeoutId) { clearTimeout(warnTimeoutId); warnTimeoutId = null; }
+    if (timerId) { clearInterval(timerId); timerId = null; }
+    if (progressBar) progressBar.classList.add('active');
+    if (toast) {
+      toast.classList.remove('warn');
+      toast.classList.add('active');
+    }
+    if (toastSpinner) toastSpinner.style.display = '';
+    if (toastText) toastText.textContent = msg || '正在处理中，请稍候…';
+    var start = Date.now();
+    if (toastTimer) toastTimer.textContent = '0.0s';
+    timerId = setInterval(function () {
+      if (toastTimer) toastTimer.textContent = ((Date.now() - start) / 1000).toFixed(1) + 's';
+    }, 100);
+  }
+
+  function showWarn(msg) {
+    if (timerId) { clearInterval(timerId); timerId = null; }
+    if (progressBar) progressBar.classList.remove('active');
+    if (toast) {
+      toast.classList.add('warn', 'active');
+    }
+    if (toastSpinner) toastSpinner.style.display = 'none';
+    if (toastText) toastText.textContent = msg;
+    if (toastTimer) toastTimer.textContent = '';
+    if (warnTimeoutId) clearTimeout(warnTimeoutId);
+    warnTimeoutId = setTimeout(function () {
+      if (toast) toast.classList.remove('active', 'warn');
+    }, 2600);
+  }
+
+  function inferLoadingMessage(form, btn) {
+    if (btn && btn.getAttribute('data-loading')) return btn.getAttribute('data-loading');
+    if (form && form.getAttribute('data-loading')) return form.getAttribute('data-loading');
+    var act = (form && form.getAttribute('action')) || '';
+    if (act.indexOf('/sync') !== -1) return '正在同步 NBA 赛程…';
+    if (act.indexOf('/refresh') !== -1) return '正在拉取最新伤病并计算最优阵容…';
+    if (act.indexOf('/review') !== -1) return '正在拉取完赛数据并生成复盘…';
+    if (act.indexOf('/override') !== -1) return '正在应用覆盖并即时重算阵容…';
+    if (act.indexOf('/profit') !== -1) return '正在更新合同费记账…';
+    if (act.indexOf('/schedule') !== -1) return '正在保存定时与风控策略…';
+    if (act.indexOf('/salary-model') !== -1) return '正在更新工资模型并重算…';
+    if (act.indexOf('/delete-game') !== -1) return '正在移除比赛…';
+    return '正在处理中，请稍候…';
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('button[type="submit"], button:not([type])');
+    if (btn && btn.form) lastClickedBtn = btn;
+    var dateLink = e.target.closest('.nba-date-pills a');
+    if (dateLink && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+      showLoading('正在切换日期并加载数据…');
+    }
+  }, true);
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || form.tagName !== 'FORM') return;
+    var btn = e.submitter || lastClickedBtn || form.querySelector('button[type="submit"]');
+
+    // 勾选队列点击「设定并预测」时，若 0 场被选中直接本地提示
+    if (form.id === 'nba-queue-form' && btn && btn.value === '1') {
+      var cnt = form.querySelectorAll('input[name="game_keys"]:checked').length;
+      if (cnt === 0) {
+        e.preventDefault();
+        showWarn('请先勾选至少 1 场比赛，再点击「设定并预测」');
+        return;
+      }
+      showLoading('正在为已选 ' + cnt + ' 场比赛拉取最新伤病并计算最优阵容…');
+    } else {
+      showLoading(inferLoadingMessage(form, btn));
+    }
+
+    if (btn) {
+      btn.classList.add('is-loading');
+      var shortLbl = btn.getAttribute('data-btn-loading') || '处理中…';
+      if (!btn.getAttribute('data-orig-html')) {
+        btn.setAttribute('data-orig-html', btn.innerHTML);
+      }
+      btn.innerHTML = '<span class="nba-spinner"></span><span>' + shortLbl + '</span>';
+      // 延后到浏览器序列化完 FormData 再禁用，确保 name=value（如 refresh_now=1 / action=...）不丢失
+      setTimeout(function () {
+        form.querySelectorAll('button[type="submit"]').forEach(function (b) { b.disabled = true; });
+      }, 0);
+    }
+  });
+
+  // 浏览器前进/后退恢复缓存页面时清理加载态
+  window.addEventListener('pageshow', function () {
+    if (timerId) { clearInterval(timerId); timerId = null; }
+    if (progressBar) progressBar.classList.remove('active');
+    if (toast) toast.classList.remove('active', 'warn');
+    document.querySelectorAll('button.is-loading').forEach(function (b) {
+      b.classList.remove('is-loading');
+      b.disabled = false;
+      var orig = b.getAttribute('data-orig-html');
+      if (orig) b.innerHTML = orig;
+    });
+  });
+})();
+</script>
+{% endblock %}

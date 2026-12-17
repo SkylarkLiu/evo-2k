@@ -1,0 +1,42 @@
+{
+  "_说明": "街头 3v3 画面识别配置（参考 Evo 两阶段识别思路：轮廓模板初筛 -> OCR 关键字复核）。坐标为 1920x1080 基准占位值 [x, y, w, h]，需在拿到 2KOL2 真实无裁剪截图后运行 tools/calibrate.py 标定。",
+  "base_resolution": [1920, 1080],
+  "upscale": 2,
+  "min_similarity": 0.38,
+  "unchanged_threshold": 0.25,
+  "calibrated": false,
+  "screens": {
+    "street_box_score": {
+      "label": "街头3v3技术统计页",
+      "anchor": "center",
+      "roi": [260, 150, 520, 70],
+      "keywords": ["技术统计", "得分", "篮板"],
+      "template": "street_box_score.png",
+      "template_box": [280, 160, 220, 44]
+    },
+    "street_settlement": {
+      "label": "街头3v3胜负与段位结算页",
+      "anchor": "center",
+      "roi": [640, 120, 640, 140],
+      "keywords": ["胜利|失败", "排位|街头"],
+      "template": "street_settlement.png",
+      "template_box": [780, 140, 360, 80]
+    },
+    "street_loading": {
+      "label": "街头3v3开局阵容/加载页",
+      "anchor": "center",
+      "roi": [760, 70, 400, 70],
+      "keywords": ["街头", "VS|对阵"],
+      "template": "street_loading.png",
+      "template_box": [860, 80, 200, 50]
+    },
+    "street_lobby": {
+      "label": "街头模式大厅",
+      "anchor": "bottom_left",
+      "roi": [80, 880, 360, 120],
+      "keywords": ["街头", "开始匹配|排位"],
+      "template": "street_lobby.png",
+      "template_box": [100, 900, 200, 60]
+    }
+  }
+}

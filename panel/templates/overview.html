@@ -1,0 +1,280 @@
+{% extends "base.html" %}
+{% macro arrow() %}<span class="btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17 17 7M9 7h8v8"/></svg></span>{% endmacro %}
+{% macro pct(v) %}{{ v if v is not none else '-' }}{% endmacro %}
+
+{% block content %}
+{% if stats.total == 0 %}
+<div class="page-head reveal">
+  <div>
+    <span class="eyebrow">Street 3v3 · 2KOL2</span>
+    <h1 class="page-title">Overview<small>还没有街头 3v3 战绩记录</small></h1>
+  </div>
+</div>
+<div class="shell reveal" style="--i:1">
+  <div class="core empty">
+    <p style="margin:0 0 18px;">载入演示数据，先看看完整的街头战绩面板。</p>
+    <form method="post" action="{{ url_for('settings') }}">
+      <input type="hidden" name="action" value="seed_demo">
+      <button class="btn btn-primary" type="submit">载入 8 场街头演示战绩 {{ arrow() }}</button>
+    </form>
+  </div>
+</div>
+{% else %}
+
+{# ================= 球员卡英雄区 ================= #}
+<section class="hero reveal">
+  <div class="hero-ghost">{{ stats.wins }}-{{ stats.losses }}</div>
+  <div class="hero-grid">
+    <div>
+      <span class="eyebrow">Street 3v3 · {{ '排位赛' if queue_type == 'ranked' else ('匹配赛' if queue_type == 'casual' else 'All Games') }}</span>
+      <h1 class="hero-name">{{ stats.my_nickname or 'Street Baller' }}</h1>
+      <div class="hero-meta">
+        {% if stats.latest_rank %}
+        <span class="chip chip-rank"><i style="background:{{ stats.latest_rank.color }};">★</i>{{ stats.latest_rank.label }}</span>
+        {% endif %}
+        <span class="chip">{{ stats.wins }} 胜 {{ stats.losses }} 负</span>
+        {% if stats.streak_len >= 2 %}
+        <span class="chip" style="color:{{ 'var(--win)' if stats.streak_type == 'W' else 'var(--loss)' }};">
+          {{ stats.streak_len }} 连{{ '胜' if stats.streak_type == 'W' else '败' }}
+        </span>
+        {% endif %}
+        <span class="chip">MVP × {{ stats.mvps }}</span>
+        {% if stats.form %}
+        <span class="form-strip" title="近 {{ stats.form|length }} 场走势（左旧右新）">
+          {% for r in stats.form %}<b class="{{ 'w' if r == 'W' else 'l' }}">{{ r }}</b>{% endfor %}
+        </span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="hero-side">
+      {% set rate = stats.win_rate or 0 %}
+      {% set c = 351.86 %}
+      <div class="ring">
+        <svg viewBox="0 0 132 132">
+          <defs>
+            <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#ff4d6a"/>
+              <stop offset="100%" stop-color="#ee1c3f"/>
+            </linearGradient>
+          </defs>
+          <circle class="ring-track" cx="66" cy="66" r="56" fill="none" stroke-width="9"/>
+          <circle class="ring-bar" cx="66" cy="66" r="56" fill="none" stroke-width="9"
+                  stroke-dasharray="{{ c }}" stroke-dashoffset="{{ '%.2f'|format(c * (1 - rate / 100)) }}"
+                  style="--ring-c: {{ c }};"/>
+        </svg>
+        <div class="ring-center">
+          <div class="ring-value num">{{ '%.0f'|format(rate) }}<small>%</small></div>
+          <div class="ring-label">WIN RATE</div>
+        </div>
+      </div>
+
+      <div class="ovr">
+        <div class="ovr-label">OVR</div>
+        <div class="ovr-value">{{ stats.ovr if stats.ovr is not none else '--' }}</div>
+        <div class="ovr-sub">AVG RATING</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% if stats.review_count > 0 %}
+<div class="alert alert-warn reveal" style="--i:1">
+  <span class="alert-icon">!</span>
+  <span>有 <strong>{{ stats.review_count }}</strong> 场对局的读数没有通过篮球公式校验，已标为“待确认”，等你对着截图核对。</span>
+  <a href="{{ url_for('matches', review=1) }}">去核对 →</a>
+</div>
+{% endif %}
+
+{# ================= 转播统计栏 ================= #}
+<section class="statbar reveal" style="--i:2">
+  <div class="stat">
+    <div class="stat-label">PTS · 得分</div>
+    <div class="stat-value num">{{ stats.avg_pts or 0 }}</div>
+    <div class="stat-sub">场均</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">REB · 篮板</div>
+    <div class="stat-value num">{{ stats.avg_reb or 0 }}</div>
+    <div class="stat-sub">盖帽 {{ stats.avg_blk or 0 }}</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">AST · 助攻</div>
+    <div class="stat-value num">{{ stats.avg_ast or 0 }}</div>
+    <div class="stat-sub">助失比 {{ pct(stats.ast_tov) }}</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">FG% · 投篮</div>
+    <div class="stat-value num">{{ pct(stats.fg_pct) }}<small>%</small></div>
+    <div class="stat-sub">抢断 {{ stats.avg_stl or 0 }}</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">3P% · 三分</div>
+    <div class="stat-value num">{{ pct(stats.fg3_pct) }}<small>%</small></div>
+    <div class="stat-sub">eFG {{ pct(stats.efg_pct) }}%</div>
+  </div>
+  <div class="stat accent">
+    <div class="stat-label">TS% · 真实命中</div>
+    <div class="stat-value num">{{ pct(stats.ts_pct) }}<small>%</small></div>
+    <div class="stat-sub">两分 + 三分 + 罚球</div>
+  </div>
+</section>
+
+{# ================= 走势 + 搭档 ================= #}
+<section class="bento">
+  <div class="shell span-8 reveal" style="--i:3">
+    <div class="core">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Rank Progression</span>
+          <h2 class="card-title">段位走势<span class="cn">近 {{ stats.rank_series|length }} 场 · 累计星数</span></h2>
+        </div>
+        <div class="toolbar">
+          <div class="seg">
+            <a class="{{ 'active' if queue_type == 'all' else '' }}" href="{{ url_for('overview', queue='all') }}">ALL</a>
+            <a class="{{ 'active' if queue_type == 'ranked' else '' }}" href="{{ url_for('overview', queue='ranked') }}">排位</a>
+            <a class="{{ 'active' if queue_type == 'casual' else '' }}" href="{{ url_for('overview', queue='casual') }}">匹配</a>
+          </div>
+        </div>
+      </div>
+
+      {% if stats.rank_series|length >= 2 %}
+        {% set vals = stats.rank_series | map(attribute='total_stars') | list %}
+        {% set min_v = (vals | min) - 1 %}
+        {% set max_v = (vals | max) + 1 %}
+        {% set span = (max_v - min_v) if (max_v > min_v) else 1 %}
+        {% set count = stats.rank_series | length %}
+        {% set ns = namespace(pts='') %}
+        {% for pt in stats.rank_series %}
+          {% set x = 24 + (loop.index0 * 672 / (count - 1)) %}
+          {% set y = 196 - ((pt.total_stars - min_v) * 172 / span) %}
+          {% set ns.pts = ns.pts ~ ('%.1f,%.1f '|format(x, y)) %}
+        {% endfor %}
+        <svg class="chart" viewBox="0 0 720 230">
+          <defs>
+            <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#ee1c3f" stop-opacity="0.32"/>
+              <stop offset="100%" stop-color="#ee1c3f" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="lineG" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#2a6dff"/>
+              <stop offset="100%" stop-color="#ff4d6a"/>
+            </linearGradient>
+          </defs>
+          <line class="chart-grid" x1="0" y1="24" x2="720" y2="24"/>
+          <line class="chart-grid" x1="0" y1="110" x2="720" y2="110"/>
+          <line class="chart-grid" x1="0" y1="196" x2="720" y2="196"/>
+          <polygon fill="url(#area)" points="24,214 {{ ns.pts }}696,214"/>
+          <polyline class="chart-line" fill="none" stroke="url(#lineG)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="{{ ns.pts }}"/>
+          {% for pt in stats.rank_series %}
+            {% set x = 24 + (loop.index0 * 672 / (count - 1)) %}
+            {% set y = 196 - ((pt.total_stars - min_v) * 172 / span) %}
+            <circle cx="{{ '%.1f'|format(x) }}" cy="{{ '%.1f'|format(y) }}" r="6" fill="#0b0d12" stroke="{{ '#1fd88a' if pt.result == 'W' else '#ff4560' }}" stroke-width="3">
+              <title>{{ pt.played_at }} · {{ pt.label }} · {{ '胜' if pt.result == 'W' else '负' }}</title>
+            </circle>
+          {% endfor %}
+        </svg>
+        <div class="chart-foot">
+          <span>起点 <b>{{ stats.rank_series[0].label }}</b></span>
+          <span>最新 <b>{{ stats.rank_series[-1].label }}</b></span>
+        </div>
+      {% else %}
+        <div class="empty">至少 2 场带段位的对局才能画走势。</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="shell span-4 reveal" style="--i:4">
+    <div class="core">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Best Chemistry</span>
+          <h2 class="card-title">黄金搭档</h2>
+        </div>
+        <a class="link-more" href="{{ url_for('ledger', relation='ally', sort='win_rate') }}">全部 →</a>
+      </div>
+      {% if stats.top_partners %}
+      <div class="rank-list">
+        {% for p in stats.top_partners %}
+        <a class="rank-row" href="{{ url_for('ledger', q=p.display_name) }}">
+          <span class="rank-no num">{{ loop.index }}</span>
+          <div style="min-width:0;">
+            <div class="rank-name">{{ p.display_name }}</div>
+            <div class="rank-sub">同队 {{ p.ally_wins }}/{{ p.ally_games }} · {{ p.ally_avg_pts or 0 }}分 {{ p.ally_avg_reb or 0 }}板 {{ p.ally_avg_ast or 0 }}助</div>
+            <div class="meter green"><span style="width:{{ p.ally_win_rate or 0 }}%;"></span></div>
+          </div>
+          <div class="rank-val"><span class="num">{{ '%.0f'|format(p.ally_win_rate or 0) }}%</span></div>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty">同队 2 场以上的队友会出现在这里。</div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{# ================= 球星 + 最近对局 ================= #}
+<section class="bento">
+  <div class="shell span-5 reveal" style="--i:5">
+    <div class="core">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Signature Players</span>
+          <h2 class="card-title">常用球星</h2>
+        </div>
+      </div>
+      <div class="rank-list">
+        {% for s in stats.star_stats %}
+        <div class="rank-row">
+          <span class="rank-no num">{{ loop.index }}</span>
+          <div style="min-width:0;">
+            <div class="rank-name">{{ s.star }}</div>
+            <div class="rank-sub">{{ s.games }} 场 · {{ s.avg_pts or 0 }}分 {{ s.avg_reb or 0 }}板 {{ s.avg_ast or 0 }}助 · 三分 {{ pct(s.fg3_pct) }}%</div>
+            <div class="meter red"><span style="width:{{ s.win_rate or 0 }}%;"></span></div>
+          </div>
+          <div class="rank-val"><span class="num" style="color:var(--text);">{{ '%.0f'|format(s.win_rate or 0) }}%</span><div class="muted">胜率</div></div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="shell span-7 reveal" style="--i:6">
+    <div class="core">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Recent Games</span>
+          <h2 class="card-title">最近对局</h2>
+        </div>
+        <div class="toolbar">
+          <a class="btn btn-sm" href="{{ url_for('export_csv') }}">导出 CSV</a>
+          <a class="link-more" href="{{ url_for('matches') }}">全部 →</a>
+        </div>
+      </div>
+      <div class="games">
+        {% for m in stats.recent_matches[:6] %}
+        <a class="game {{ 'l' if m.result == 'L' else '' }}" href="{{ url_for('matches', id=m.match_id) }}">
+          <span class="wl">{{ 'WIN' if m.result == 'W' else 'LOSS' }}</span>
+          <span class="score num">
+            <span class="{{ '' if m.result == 'W' else 'lose' }}">{{ m.my_score }}</span><span class="sep">-</span><span class="{{ 'lose' if m.result == 'W' else '' }}">{{ m.opp_score }}</span>
+          </span>
+          <div class="game-main">
+            <div class="game-star">{{ m.my_star or '未识别球星' }}</div>
+            <div class="game-line">{{ m.my_points or 0 }} 分 · {{ m.my_rebounds or 0 }} 板 · {{ m.my_assists or 0 }} 助 · TS {{ pct(m.ts_pct) }}%</div>
+          </div>
+          <div class="game-side">
+            <div>
+              {% if m.is_mvp %}<span class="badge badge-mvp">MVP</span>{% endif %}
+              {% if m.needs_review %}<span class="badge badge-warn">待确认</span>{% endif %}
+            </div>
+            <span class="game-time">{{ m.played_at[5:16] }}</span>
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

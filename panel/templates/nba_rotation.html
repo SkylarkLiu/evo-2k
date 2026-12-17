@@ -1,0 +1,58 @@
+{% macro players(lu) %}
+  {% for p in lu.slots %}<span class="{{ 'nba-captain' if p.is_captain else '' }}">{{ '★ ' if p.is_captain else '' }}{{ p.name_cn }}</span>{{ ' · ' if not loop.last else '' }}{% endfor %}
+{% endmacro %}
+{% if g.comparisons %}
+<details class="drawer nba-compare" open>
+  <summary>同场阵容对照 · 模型与博主</summary>
+  <p class="muted">★ 为队长。统一按本版模型估分，未出战计零。工资带 * 的阵容使用本地估算。重合人数以模型首选为准。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>来源</th><th>后卫 × 2 · 前锋 × 2 · 中锋</th><th>工资</th><th>重合</th><th>预计</th><th>实得</th><th>达成率</th></tr></thead>
+    <tbody>{% for r in g.comparisons %}
+      <tr><td><strong>{{ r.source }}</strong></td><td>{{ players(r) }}</td>
+        <td>{{ '{:,}'.format(r.salary) }}{{ '' if r.verified else '*' }}</td>
+        <td>{{ r.overlap }}/5</td>
+        <td class="n">{{ '%.2f'|format(r.predicted) if r.predicted is not none else '—' }}</td>
+        <td class="n">{{ '%.2f'|format(r.actual) if r.actual is not none else '待赛' }}</td>
+        <td>{{ '%.1f%%'|format(r.accuracy) if r.accuracy is not none else '—' }}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+</details>
+{% endif %}
+{% if rec and rec.scenarios and not rev %}
+<details class="drawer nba-compare" {{ 'open' if rec.scenarios|selectattr('conflict')|list else '' }}>
+  <summary>伤病情景 · {{ rec.scenarios|length }} 人待确认{% if rec.scenarios|selectattr('conflict')|list %} · 含状态冲突{% endif %}</summary>
+  <p class="muted">每次仅改变一人的出战状态，重新分配两队分钟并求解。假设出战时仍保留复出限时，入选由模型决定。</p>
+  {% for u in rec.scenarios %}
+    <div class="nba-scenario"><strong>{{ u.name }}</strong>
+    {% if u.conflict %}<span class="badge badge-warn">状态与伤病说明冲突</span>{% endif %}
+    <small class="muted">{{ u.comment }}</small></div>
+    <div class="table-wrap"><table><tbody>
+    {% for state,lu in [('出战',u.active),('缺阵',u.out)] %}
+      <tr><td>{{ state }}</td>
+      {% if lu %}<td>{{ players(lu) }}</td>
+        <td>工资 {{ '{:,}'.format(lu.total_salary) }}</td><td>预计 <strong>{{ '%.2f'|format(lu.total_expected_power) }}</strong></td>
+      {% else %}<td>预算内无可用阵容</td>{% endif %}</tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% endfor %}
+</details>
+{% endif %}
+{% if rec and rec.minutes %}
+<details class="drawer nba-compare">
+  <summary>轮换与分项预测 {% for team,m in rec.minutes.items() %} · {{ team }} {{ '%.1f'|format(m) }} 分钟{% if m < 240 %}（轮换不足）{% endif %}{% endfor %}</summary>
+  <p class="muted">期望分钟与分项已计入出战风险，战力不含队长加成。出战率为模型估计。悬停球员名可查看调整依据。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>球员</th><th>出战率</th><th>若出战</th><th>期望分钟</th><th>得分</th><th>篮板</th><th>助攻</th><th>抢断</th><th>盖帽</th><th>三分</th><th>失误</th><th>两双</th><th>三双</th><th>战力</th></tr></thead>
+    <tbody>{% for p in rec.available_players %}
+      <tr><td title="{{ p.factor_tags|join(' · ') }}">{{ p.team }} · {{ p.name_cn }}{% if p.injury_conflict %} <span class="badge badge-warn">冲突</span>{% endif %}</td>
+        <td class="{{ 'nba-delta-neg' if p.play_probability < 0.85 else '' }}">{{ '%.0f%%'|format(100*p.play_probability) }}</td>
+        <td>{{ '%.1f'|format(p.conditional_minutes) }}</td><td>{{ '%.1f'|format(p.projected_minutes) }}</td>
+        {% for k in ['pts','reb','ast','stl','blk','fg3m','tov','dd','td'] %}
+          <td>{% if p.projected_stats %}{{ '%.0f%%'|format(100*p.projected_stats[k]) if k in ['dd','td'] else '%.1f'|format(p.projected_stats[k]) }}{% else %}—{% endif %}</td>
+        {% endfor %}<td class="n">{{ '%.2f'|format(p.expected_power) }}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+</details>
+{% endif %}

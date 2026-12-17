@@ -1,0 +1,35 @@
+{
+  "_说明": "街头 3v3 技术统计表（Box Score）行列切分配置（1920x1080 基准占位值）。真实结算页截图到位后，使用 tools/calibrate.py 生成可视化框选图核对每列坐标。",
+  "base_resolution": [1920, 1080],
+  "anchor": "center",
+  "upscale": 2,
+  "calibrated": false,
+  "header": {
+    "my_score_roi": [780, 110, 110, 60],
+    "opp_score_roi": [1030, 110, 110, 60],
+    "mode_badge_roi": [260, 110, 300, 50],
+    "rank_roi": [1400, 110, 320, 60]
+  },
+  "rows": [
+    { "side": "ally", "slot": 1, "y": 310, "h": 62 },
+    { "side": "ally", "slot": 2, "y": 378, "h": 62 },
+    { "side": "ally", "slot": 3, "y": 446, "h": 62 },
+    { "side": "opponent", "slot": 1, "y": 590, "h": 62 },
+    { "side": "opponent", "slot": 2, "y": 658, "h": 62 },
+    { "side": "opponent", "slot": 3, "y": 726, "h": 62 }
+  ],
+  "columns": {
+    "nickname":   [260, 230],
+    "star_name":  [500, 180],
+    "points":     [690, 75],
+    "rebounds":   [775, 75],
+    "assists":    [860, 75],
+    "steals":     [945, 75],
+    "blocks":     [1030, 75],
+    "turnovers":  [1115, 75],
+    "fg":         [1200, 110],
+    "fg3":        [1320, 110],
+    "ft":         [1440, 100],
+    "rating":     [1550, 90]
+  }
+}

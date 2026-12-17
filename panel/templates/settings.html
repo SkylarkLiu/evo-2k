@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% macro arrow() %}<span class="btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17 17 7M9 7h8v8"/></svg></span>{% endmacro %}
+
+{% block content %}
+<div class="page-head reveal">
+  <div>
+    <span class="eyebrow">Capture & Profile</span>
+    <h1 class="page-title">Settings<small>只被动截屏，不读写游戏内存、不画浮层、不模拟键鼠</small></h1>
+  </div>
+</div>
+
+{% if not calibrated %}
+<div class="alert alert-warn reveal" style="--i:1">
+  <span class="alert-icon">!</span>
+  <span>还没用 2KOL2 实机截图标定。现在的识别坐标是 1920×1080 占位值，拿到无裁剪的街头结算页截图后运行 <code>python3 tools/calibrate.py preview-box</code> 校准。</span>
+</div>
+{% endif %}
+
+<section class="bento">
+  <div class="shell span-7 reveal" style="--i:2">
+    <div class="core">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Player Profile</span>
+          <h2 class="card-title">我的角色与采集</h2>
+        </div>
+      </div>
+      <form method="post" action="{{ url_for('settings') }}">
+        <input type="hidden" name="action" value="save">
+        <div style="display:grid; gap:16px;">
+          <label class="field"><span>游戏昵称 · 用来在 6 人统计表里找到自己</span>
+            <input type="text" name="my_nickname" value="{{ cfg.player.my_nickname }}" placeholder="例如：南城库里">
+          </label>
+          <label class="field"><span>曾用名 / 小号 · 逗号分隔</span>
+            <input type="text" name="my_aliases" value="{{ cfg.player.my_aliases | join(', ') }}" placeholder="小号A, 小号B">
+          </label>
+          <div class="field-grid" style="grid-template-columns: 1.4fr 1fr;">
+            <label class="field"><span>截屏方式</span>
+              <select name="backend">
+                <option value="wgc" {{ 'selected' if cfg.capture.backend == 'wgc' else '' }}>WGC 窗口采集（推荐，对 ACE 更友好）</option>
+                <option value="mss" {{ 'selected' if cfg.capture.backend == 'mss' else '' }}>mss 低频整屏截屏（备用）</option>
+              </select>
+            </label>
+            <label class="field"><span>轮询间隔（秒）</span>
+              <input type="number" step="0.1" min="0.8" name="poll_interval_sec" value="{{ cfg.capture.poll_interval_sec }}">
+            </label>
+          </div>
+          <label class="check">
+            <input type="checkbox" name="save_all_screenshots" value="1" {{ 'checked' if cfg.capture.save_all_screenshots else '' }}>
+            保留全部结算页截图（默认只留“待确认”那几局的）
+          </label>
+          <div><button class="btn btn-primary" type="submit">保存设置 {{ arrow() }}</button></div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="shell span-5 reveal" style="--i:3">
+    <div class="core">
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Local Database</span>
+          <h2 class="card-title">本地数据</h2>
+        </div>
+      </div>
+      <label class="field"><span>数据库位置</span></label>
+      <div style="margin:6px 0 20px;"><code style="word-break:break-all;">{{ db_path }}</code></div>
+      <div style="display:grid; gap:10px;">
+        <form method="post" action="{{ url_for('settings') }}" style="margin:0;">
+          <input type="hidden" name="action" value="seed_demo">
+          <button class="btn" type="submit" style="width:100%; justify-content:center;">导入 8 场街头演示战绩</button>
+        </form>
+        <form method="post" action="{{ url_for('settings') }}" onsubmit="return confirm('确认清空全部本地战绩和战绩簿？');" style="margin:0;">
+          <input type="hidden" name="action" value="clear_all">
+          <button class="btn btn-danger" type="submit" style="width:100%; justify-content:center;">清空本地数据</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

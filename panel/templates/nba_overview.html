@@ -1,0 +1,58 @@
+{% macro pct(n) %}{{ '%.1f%%'|format(n) if n is not none else '—' }}{% endmacro %}
+<section class="shell nba-overview">
+  <div class="core">
+    <div class="card-head">
+      <h3>比赛总览 <small class="muted">{{ slate_date }} · 已选 {{ selected_games|length }} 场</small></h3>
+      <span class="muted">北京时间 · 点击对阵查看阵容</span>
+    </div>
+    {% if selected_games %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>对阵</th><th>开赛</th><th>截止</th><th>推荐队长</th><th>预计战力</th><th>总工资</th><th>余额</th><th>风险</th><th>状态</th></tr></thead>
+        <tbody>
+        {% for game in selected_games %}
+          {% set lu = game.recommendation.lineups[0] if game.recommendation and game.recommendation.lineups else none %}
+          <tr>
+            <td><a href="#match-{{ game.game_key }}">{{ game.away_cn or game.away_team }} <span class="muted">vs</span> {{ game.home_cn or game.home_team }}</a></td>
+            <td>{{ game.tipoff_bjt[11:] or '待定' }}</td><td>{{ game.deadline[11:] or '—' }}</td>
+            {% if lu %}
+            <td>{{ lu.captain_name_cn }}</td><td class="n">{{ '%.2f'|format(lu.total_expected_power) }}</td>
+            <td>{{ '{:,}'.format(lu.total_salary) }}</td><td>{{ '{:,}'.format(lu.remaining_cap) }}</td>
+            {% set edge = lu.slots|selectattr('projected_minutes','defined')|selectattr('projected_minutes','lt',10)|list %}
+            <td>{% if edge %}<span class="badge badge-warn" title="{{ edge|map(attribute='name_cn')|join('、') }}">期望不足 10 分钟</span>{% endif %}
+            {% if lu.has_questionable %}<span class="badge badge-warn">出战成疑</span>{% endif %}
+            {% if lu.remaining_cap < 500 %}<span class="badge badge-warn">余额低</span>{% elif not edge and not lu.has_questionable %}—{% endif %}</td>
+            {% else %}<td colspan="5" class="muted">暂无可用阵容</td>{% endif %}
+            <td>{{ '已复盘' if game.review and game.review.completed else ('已截止' if game.locked else ('待截止' if lu else '待更新')) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    <details class="drawer" open>
+      <summary>模型成绩与实盘收益</summary>
+      <div class="table-wrap">
+        <table><thead><tr><th>周期</th><th>实测场次</th><th>达成率</th><th>人选命中</th><th>队长命中</th><th>战力 MAE</th><th>缺阵率</th><th>工资命中 / MAE</th><th>净收益</th><th>前 2 / 10 / 20%</th></tr></thead>
+        <tbody>{% for r in performance %}
+          <tr><td>{{ r.period }}</td><td>{{ r.count }}</td><td>{{ pct(r.accuracy) }}</td><td>{{ pct(r.hits) }}</td><td>{{ pct(r.captains) }}</td>
+            <td>{{ '%.2f'|format(r.mae) if r.count else '—' }}</td><td>{{ pct(r.dnp) }}</td>
+            <td>{{ ('%.1f%% / %.0f'|format(r.exact, r.salary_error)) if r.salary_count else '—' }} <small class="muted">({{ r.salary_count }})</small></td>
+            <td>{{ '%+.2f 万'|format(r.profit) if r.profit is not none else '—' }}</td>
+            <td>{{ r.ranks|join(' / ') if r.ranks else '—' }} <small class="muted">({{ r.rank_count }} 场)</small></td></tr>
+        {% endfor %}</tbody></table>
+      </div>
+      <p class="muted">仅统计截止前留档且已完赛的首选。MAE 为平均绝对误差，战力不含队长加成。工资按当前公式核对实录样本，净收益取手工账本，排名按已填名次累计。— 表示暂无样本。</p>
+    </details>
+    <details class="drawer" open>
+      <summary>对照组成绩 · 仅统计已冻结并完赛的对照场次</summary>
+      {% if comparison_summary %}
+      <div class="table-wrap"><table>
+      <thead><tr><th>来源</th><th>场次</th><th>总战力</th><th>胜率（含并列）</th><th>最优达成率</th><th>队长命中</th><th>与首选平均重合</th></tr></thead>
+      <tbody>{% for r in comparison_summary %}<tr><td>{{ r.source }}</td><td>{{ r.count }}</td><td>{{ '%.2f'|format(r.total) }}</td>
+        <td>{{ pct(r.wins) }}</td><td>{{ pct(r.accuracy) }}</td><td>{{ pct(r.captain) }}</td><td>{{ '%.1f'|format(r.overlap) }}/5</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="muted">等待首场对照赛完赛。各场已登记的人选、队长和统一估分可在下方「同场阵容对照」查看。</p>{% endif %}
+    </details>
+  </div>
+</section>

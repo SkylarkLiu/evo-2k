@@ -1,0 +1,25 @@
+{
+  "_说明": "Evo-2K 全局默认配置。遵循只看不动原则，优先使用 WGC 低频截屏以降低与腾讯 ACE 反作弊冲突风险。",
+  "game_processes": [
+    "nba2kol2.exe",
+    "nba2k_online2.exe"
+  ],
+  "window_title_keywords": [
+    "NBA2K Online 2",
+    "NBA 2K Online 2"
+  ],
+  "capture": {
+    "backend": "wgc",
+    "poll_interval_sec": 1.2,
+    "save_all_screenshots": false,
+    "save_review_screenshots": true
+  },
+  "player": {
+    "my_nickname": "",
+    "my_aliases": []
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 18202
+  }
+}

@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% macro arrow() %}<span class="btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17 17 7M9 7h8v8"/></svg></span>{% endmacro %}
+{% macro v(x) %}{{ x if x is not none else '-' }}{% endmacro %}
+
+{% macro player_rows(players, side) %}
+  {% for p in players if p.side == side %}
+  <tr class="{{ 'row-me' if p.is_me else '' }}">
+    <td>
+      <div class="player-cell">
+        <span class="avatar {{ 'me' if p.is_me else ('opp' if side == 'opponent' else '') }}">{{ (p.nickname or '?')[:1] }}</span>
+        <div>
+          <a class="player-name" href="{{ url_for('ledger', q=p.nickname) }}">{{ p.nickname or '未识别' }}</a>
+          {% if p.is_me %}<span class="badge badge-accent" style="margin-left:6px;">YOU</span>{% endif %}
+          {% for t in p.tags[:2] %}<span class="badge badge-neutral" style="margin-left:4px;">{{ t }}</span>{% endfor %}
+          <div class="player-star">{{ p.star_name or '-' }}</div>
+        </div>
+      </div>
+    </td>
+    <td class="n big">{{ v(p.points) }}</td>
+    <td class="n">{{ v(p.rebounds) }}</td>
+    <td class="n">{{ v(p.assists) }}</td>
+    <td class="n">{{ v(p.steals) }}</td>
+    <td class="n">{{ v(p.blocks) }}</td>
+    <td class="n">{{ v(p.turnovers) }}</td>
+    <td class="n">{{ v(p.fgm) }}-{{ v(p.fga) }}</td>
+    <td class="n">{{ v(p.fg3m) }}-{{ v(p.fg3a) }}</td>
+    <td class="n">{{ v(p.ts_pct) }}</td>
+    <td class="n" style="color:var(--gold);">{{ v(p.rating) }}</td>
+  </tr>
+  {% endfor %}
+{% endmacro %}
+
+{% block content %}
+<div class="page-head reveal">
+  <div>
+    <span class="eyebrow">Street 3v3 · Box Score</span>
+    <h1 class="page-title">Game Log<small>每一场 6 人完整技术统计，读不准的局对着截图改</small></h1>
+  </div>
+  <div class="toolbar">
+    <div class="seg">
+      <a class="{{ 'active' if not only_review and queue_type == 'all' else '' }}" href="{{ url_for('matches') }}">ALL</a>
+      <a class="{{ 'active' if not only_review and queue_type == 'ranked' else '' }}" href="{{ url_for('matches', queue='ranked') }}">排位</a>
+      <a class="{{ 'active' if not only_review and queue_type == 'casual' else '' }}" href="{{ url_for('matches', queue='casual') }}">匹配</a>
+      <a class="{{ 'active' if only_review else '' }}" href="{{ url_for('matches', review=1) }}">待确认</a>
+    </div>
+    <a class="btn btn-sm" href="{{ url_for('export_csv') }}">导出 CSV</a>
+  </div>
+</div>
+
+{% if not matches %}
+<div class="shell reveal"><div class="core empty">当前筛选条件下没有对局。</div></div>
+{% else %}
+<div class="split">
+  <div class="shell reveal" style="--i:1">
+    <div class="core" style="padding:14px;">
+      <div class="games game-list">
+        {% for m in matches %}
+        <a class="game {{ 'l' if m.result == 'L' else '' }} {{ 'selected' if detail and detail.match_id == m.match_id else '' }}"
+           style="grid-template-columns: 50px 96px minmax(0,1fr);"
+           href="{{ url_for('matches', id=m.match_id, queue=queue_type if queue_type != 'all' else None, review=1 if only_review else None) }}">
+          <span class="wl">{{ 'W' if m.result == 'W' else 'L' }}</span>
+          <span class="score num">
+            <span class="{{ '' if m.result == 'W' else 'lose' }}">{{ m.my_score }}</span><span class="sep">-</span><span class="{{ 'lose' if m.result == 'W' else '' }}">{{ m.opp_score }}</span>
+          </span>
+          <div class="game-main">
+            <div class="game-star">
+              {{ m.my_star or '-' }}
+              {% if m.is_mvp %}<span class="badge badge-mvp" style="margin-left:4px;">MVP</span>{% endif %}
+              {% if m.needs_review %}<span class="badge badge-warn" style="margin-left:4px;">待确认</span>{% endif %}
+            </div>
+            <div class="game-line">{{ m.played_at[5:16] }} · {{ m.my_points or 0 }}/{{ m.my_rebounds or 0 }}/{{ m.my_assists or 0 }} · {{ m.rank_tier or '' }}{{ m.rank_division or '' }}</div>
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  {% if detail %}
+  <div class="shell reveal" style="--i:2">
+    <div class="core">
+      {% set won = detail.result == 'W' %}
+      <div class="scorebug">
+        <div class="team home {{ '' if won else 'lost' }}">
+          <div>
+            <div class="team-tag">HOME · 我方</div>
+            <div class="team-name">{{ detail.my_nickname or 'MY TEAM' }}</div>
+          </div>
+          <div class="team-score num" style="margin-left:auto;">{{ v(detail.my_score) }}</div>
+        </div>
+        <div class="bug-mid">
+          <div class="bug-final">FINAL</div>
+          <div class="bug-sub">{{ '排位赛' if detail.queue_type == 'ranked' else '匹配赛' }} · #{{ detail.match_id }}</div>
+          <div class="bug-sub">{{ detail.played_at[5:16] }}</div>
+        </div>
+        <div class="team away {{ 'lost' if won else '' }}">
+          <div class="team-score num" style="margin-right:auto;">{{ v(detail.opp_score) }}</div>
+          <div style="text-align:right;">
+            <div class="team-tag">AWAY · 对手</div>
+            <div class="team-name">OPPONENT</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-head" style="margin-bottom:6px;">
+        <div class="toolbar">
+          <span class="badge {{ 'badge-win' if won else 'badge-loss' }}">{{ 'VICTORY' if won else 'DEFEAT' }}</span>
+          {% if detail.is_mvp %}<span class="badge badge-mvp">MVP</span>{% endif %}
+          {% if detail.rank_tier %}<span class="badge badge-blue">{{ detail.rank_tier }}{{ detail.rank_division or '' }} {{ detail.rank_stars if detail.rank_stars is not none else '' }}★</span>{% endif %}
+          {% if detail.star_delta %}<span class="badge {{ 'badge-win' if detail.star_delta > 0 else 'badge-loss' }}">{{ '+' if detail.star_delta > 0 else '' }}{{ detail.star_delta }}★</span>{% endif %}
+        </div>
+        <div class="toolbar">
+          <a class="btn btn-sm btn-primary" target="_blank" href="{{ url_for('match_share_svg', match_id=detail.match_id) }}">战神卡 {{ arrow() }}</a>
+          <form method="post" action="{{ url_for('delete_match', match_id=detail.match_id) }}" onsubmit="return confirm('确认删除这场对局？');" style="margin:0;">
+            <button class="btn btn-sm btn-danger" type="submit">删除</button>
+          </form>
+        </div>
+      </div>
+
+      {% if detail.needs_review %}
+      <div class="alert alert-warn" style="margin-top:12px;">
+        <span class="alert-icon">!</span>
+        <span><strong>待确认：</strong>{{ detail.review_note or 'OCR 置信度偏低，请核对后确认。' }}</span>
+      </div>
+      {% endif %}
+
+      {% if detail.evidence_path %}
+      <details class="drawer" style="margin-bottom:6px;">
+        <summary>查看留存的结算页截图</summary>
+        <img src="{{ url_for('match_evidence', match_id=detail.match_id) }}" alt="结算页截图" style="max-width:100%; border-radius:12px; margin-top:10px; border:1px solid var(--line);">
+      </details>
+      {% endif %}
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="min-width:200px;">Player</th>
+              <th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TO</th>
+              <th>FG</th><th>3PT</th><th>TS%</th><th>RTG</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td colspan="11" style="border:0; padding:0;"><div class="team-strip">HOME<span class="muted">我方 · {{ v(detail.my_score) }} 分</span></div></td></tr>
+            {{ player_rows(detail.players, 'ally') }}
+            <tr><td colspan="11" style="border:0; padding:0;"><div class="team-strip opp">AWAY<span class="muted">对手 · {{ v(detail.opp_score) }} 分</span></div></td></tr>
+            {{ player_rows(detail.players, 'opponent') }}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="review-box">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">Manual Review</span>
+            <h2 class="card-title">人工核对<span class="cn">改过的项会单独记下</span></h2>
+          </div>
+        </div>
+        <form method="post" action="{{ url_for('review_match', match_id=detail.match_id) }}">
+          <div class="field-grid">
+            <label class="field"><span>赛果</span>
+              <select name="result">
+                <option value="W" {{ 'selected' if detail.result == 'W' else '' }}>胜利</option>
+                <option value="L" {{ 'selected' if detail.result == 'L' else '' }}>失利</option>
+              </select>
+            </label>
+            <label class="field"><span>我方比分</span><input type="number" name="my_score" value="{{ detail.my_score if detail.my_score is not none else '' }}"></label>
+            <label class="field"><span>对方比分</span><input type="number" name="opp_score" value="{{ detail.opp_score if detail.opp_score is not none else '' }}"></label>
+            <label class="field"><span>我的球星</span><input type="text" name="my_star" value="{{ detail.my_star or '' }}"></label>
+            <label class="field"><span>段位</span>
+              <select name="rank_tier">
+                <option value="">-</option>
+                {% for t in ranks_cfg.tiers %}
+                <option value="{{ t.name }}" {{ 'selected' if detail.rank_tier == t.name else '' }}>{{ t.name }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label class="field"><span>小段</span><input type="text" name="rank_division" value="{{ detail.rank_division or '' }}" placeholder="III / II / I"></label>
+            <label class="field"><span>星数</span><input type="number" name="rank_stars" value="{{ detail.rank_stars if detail.rank_stars is not none else '' }}"></label>
+          </div>
+          <div class="toolbar" style="margin-top:16px; justify-content:space-between;">
+            <label class="check"><input type="checkbox" name="is_mvp" value="1" {{ 'checked' if detail.is_mvp else '' }}> 本场 MVP</label>
+            <button class="btn btn-primary" type="submit">{{ '确认无误' if detail.needs_review else '保存修正' }} {{ arrow() }}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

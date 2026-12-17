@@ -1,0 +1,344 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">收益复盘<small>2KOL2 今日NBA 官方实盘合同费账本 · 按日 / 周 / 月聚合统计</small></h1>
+  </div>
+  <div class="toolbar">
+    <form method="post" action="{{ url_for('nba_profit_sync_history') }}" style="margin:0; display:inline-flex; gap:8px;">
+      <input type="hidden" name="incremental" value="1">
+      <button class="btn btn-sm" type="submit" data-loading="正在增量同步最新官方历史记录…">增量同步最新记录</button>
+    </form>
+    <form method="post" action="{{ url_for('nba_profit_sync_history') }}" style="margin:0; display:inline-flex; gap:8px;">
+      <input type="hidden" name="incremental" value="0">
+      <button class="btn btn-primary btn-sm" type="submit" data-loading="正在拉取整个活动全部历史记录…">全量同步活动历史</button>
+    </form>
+  </div>
+</div>
+
+{% if notice %}
+  <div class="alert alert-win" style="margin-bottom:14px;">{{ notice }}</div>
+{% endif %}
+{% if error %}
+  <div class="alert alert-loss" style="margin-bottom:14px;">{{ error }}</div>
+{% endif %}
+{% if official_status and official_status.session_valid == false %}
+  <div class="alert alert-loss" style="margin-bottom:14px;">
+    <strong>⚠ 官方 QQ 登录态已过期：</strong>{{ official_status.session_error or '请在 ego-browser 重新扫码登录活动页后运行 python3 tools/nba_official_sync.py --save-session' }}
+  </div>
+{% endif %}
+
+{% set ov = report.overall %}
+<div class="shell" style="margin-bottom:18px;">
+  <div class="core">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">Overall Real Profit · 官方全量实盘汇总</span>
+        <h2 class="card-title">累计实盘收益总览<span class="cn">已结算 {{ ov.games }} 场 · 每张竞猜券成本 5W 合同费</span></h2>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <span class="badge badge-mvp">T1 {{ ov.tiers.T1 }}</span>
+        <span class="badge badge-win">T2 {{ ov.tiers.T2 }}</span>
+        <span class="badge badge-blue">T3 {{ ov.tiers.T3 }}</span>
+        <span class="badge badge-warn">T4 {{ ov.tiers.T4 }}</span>
+        <span class="badge badge-neutral">未上榜 {{ ov.tiers.NONE }}</span>
+      </div>
+    </div>
+
+    <div class="nba-review-kpis">
+      <div class="nba-rkpi">
+        <div class="nba-rkpi-lbl">累计净收益（万合同费）</div>
+        <div class="nba-rkpi-val" style="color:{{ 'var(--win)' if ov.net_profit_w >= 0 else 'var(--loss)' }};">{{ '%+.2f'|format(ov.net_profit_w) }}W</div>
+        <div class="nba-rkpi-sub">综合 ROI：{{ '%+.1f'|format(ov.roi_pct) }}%</div>
+      </div>
+      <div class="nba-rkpi">
+        <div class="nba-rkpi-lbl">累计实到合同费</div>
+        <div class="nba-rkpi-val" style="color:var(--gold);">{{ '%.2f'|format(ov.payout_w) }}W</div>
+        <div class="nba-rkpi-sub">投入 {{ '%.1f'|format(ov.cost_w) }}W（共 {{ ov.tickets }} 张券）</div>
+      </div>
+      <div class="nba-rkpi">
+        <div class="nba-rkpi-lbl">上榜率（T1~T4）</div>
+        <div class="nba-rkpi-val">{{ '%.1f'|format(ov.itm_rate) }}%</div>
+        <div class="nba-rkpi-sub">盈利场次占比（T1~T3）：{{ '%.1f'|format(ov.profit_rate) }}%</div>
+      </div>
+      <div class="nba-rkpi">
+        <div class="nba-rkpi-lbl">场均实盘战力</div>
+        <div class="nba-rkpi-val" style="color:#7aa5ff;">{{ '%.2f'|format(ov.avg_score) if ov.avg_score is not none else '-' }}</div>
+        <div class="nba-rkpi-sub">上次同步：{{ official_status.history_synced_at or '未同步' }}</div>
+      </div>
+    </div>
+
+    {% if report.overall_hupu %}
+    <div class="nba-reason-bar" style="margin-top:14px;">
+      <div class="nba-reason-body">
+        <span class="nba-reason-tag">一句话复盘</span>
+        <span class="nba-reason-text">{{ report.overall_hupu.one_liner }}</span>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; flex-shrink:0;">
+        <button type="button" class="btn btn-sm nba-copy-btn" data-copy-text="{{ report.overall_hupu.hupu_text | e }}" onclick="copyProfitText(this)">复制虎扑收益文案</button>
+        <button type="button" class="btn btn-sm nba-copy-btn" data-card-payload="{{ report.overall_hupu.card_payload | tojson | forceescape }}" onclick="exportProfitCard(this, false)">复制收益卡片</button>
+        <button type="button" class="btn btn-sm nba-copy-btn" data-card-payload="{{ report.overall_hupu.card_payload | tojson | forceescape }}" onclick="exportProfitCard(this, true)">下载图片</button>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- 日 / 周 / 月 周期统计切换 -->
+<div class="shell" style="margin-bottom:18px;">
+  <div class="core">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">Period Breakdown · 分周期统计</span>
+        <h2 class="card-title">按日 / 周 / 月收益复盘</h2>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="btn btn-sm btn-primary period-tab" data-tab="daily" onclick="switchPeriodTab('daily', this)">按日（{{ report.daily|length }}）</button>
+        <button type="button" class="btn btn-sm period-tab" data-tab="weekly" onclick="switchPeriodTab('weekly', this)">按周（{{ report.weekly|length }}）</button>
+        <button type="button" class="btn btn-sm period-tab" data-tab="monthly" onclick="switchPeriodTab('monthly', this)">按月（{{ report.monthly|length }}）</button>
+      </div>
+    </div>
+
+    {% for pkey, rows in [('daily', report.daily), ('weekly', report.weekly), ('monthly', report.monthly)] %}
+    <div class="period-panel" id="period-{{ pkey }}" style="{{ '' if pkey == 'daily' else 'display:none;' }}">
+      {% if rows %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>{{ '比赛日' if pkey == 'daily' else ('自然周' if pkey == 'weekly' else '月份') }}</th>
+              <th>场次</th>
+              <th>T1 / T2 / T3 / T4 / 未上榜</th>
+              <th>上榜率</th>
+              <th>场均战力</th>
+              <th>总投入(W)</th>
+              <th>总实到(W)</th>
+              <th>净收益(W)</th>
+              <th>ROI</th>
+              <th>虎扑分享</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in rows %}
+            <tr>
+              <td>
+                {% if pkey == 'daily' %}
+                  <a href="{{ url_for('nba_review', date=r.key) }}" style="font-weight:600; text-decoration:none;">{{ r.label }}</a>
+                {% else %}
+                  <strong>{{ r.label }}</strong>
+                {% endif %}
+              </td>
+              <td class="n">{{ r.games }}</td>
+              <td class="muted" style="font-size:12px;">
+                {{ r.tiers.T1 }} / {{ r.tiers.T2 }} / {{ r.tiers.T3 }} / {{ r.tiers.T4 }} / {{ r.tiers.NONE }}
+              </td>
+              <td class="n">{{ '%.1f'|format(r.itm_rate) }}%</td>
+              <td class="n" style="color:#7aa5ff;">{{ '%.2f'|format(r.avg_score) if r.avg_score is not none else '-' }}</td>
+              <td class="n">{{ '%.1f'|format(r.cost_w) }}</td>
+              <td class="n" style="color:var(--gold);">{{ '%.2f'|format(r.payout_w) }}</td>
+              <td class="n {{ 'nba-delta-pos' if r.net_profit_w >= 0 else 'nba-delta-neg' }}">{{ '%+.2f'|format(r.net_profit_w) }}</td>
+              <td class="n {{ 'nba-delta-pos' if r.roi_pct >= 0 else 'nba-delta-neg' }}">{{ '%+.1f'|format(r.roi_pct) }}%</td>
+              <td style="white-space:nowrap;">
+                {% if r.hupu %}
+                <button type="button" class="btn btn-sm nba-copy-btn" style="height:26px; padding:0 8px; font-size:11px;" data-copy-text="{{ r.hupu.hupu_text | e }}" onclick="copyProfitText(this)">复制文案</button>
+                <button type="button" class="btn btn-sm nba-copy-btn" style="height:26px; padding:0 8px; font-size:11px;" data-card-payload="{{ r.hupu.card_payload | tojson | forceescape }}" onclick="exportProfitCard(this, false)">复制卡片</button>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted" style="margin:10px 0;">暂无已结算实盘记录，请点击右上角「全量同步活动历史」。</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- 全部实盘明细 -->
+<div class="shell">
+  <div class="core">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">All Settled Entries</span>
+        <h2 class="card-title">全部实盘流水明细<span class="cn">共 {{ report.entries|length }} 场</span></h2>
+      </div>
+    </div>
+
+    {% if report.entries %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>比赛日</th>
+            <th>对阵</th>
+            <th>档位</th>
+            <th>官方战力</th>
+            <th>排名</th>
+            <th>成本(W)</th>
+            <th>实到(W)</th>
+            <th>净收益(W)</th>
+            <th>提交阵容（★队长）</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in report.entries %}
+          <tr>
+            <td class="muted"><a href="{{ url_for('nba_review', date=row.slate_date) }}" style="text-decoration:none;">{{ row.slate_date }}</a></td>
+            <td><strong>{{ row.matchup_cn or row.game_key }}</strong></td>
+            <td>
+              <span class="badge {{ 'badge-mvp' if row.tier == 'T1' else ('badge-win' if row.tier == 'T2' else ('badge-blue' if row.tier == 'T3' else ('badge-warn' if row.tier == 'T4' else 'badge-neutral'))) }}">
+                {{ row.tier if row.tier != 'NONE' else '未上榜' }}
+              </span>
+            </td>
+            <td class="n" style="color:#7aa5ff;">{{ '%.2f'|format(row.official_score) if row.official_score else '-' }}</td>
+            <td class="n muted">{{ row.official_rank or '-' }}</td>
+            <td class="n">{{ '%.1f'|format(row.cost_w) }}</td>
+            <td class="n" style="color:var(--gold);">{{ '%.2f'|format(row.payout_w) }}</td>
+            <td class="n {{ 'nba-delta-pos' if row.net_profit_w >= 0 else 'nba-delta-neg' }}">{{ '%+.2f'|format(row.net_profit_w) }}</td>
+            <td style="font-size:12px; max-width:340px; white-space:normal;">
+              {% if row.slots %}
+                {% for s in row.slots %}
+                  <span style="display:inline-block; margin-right:6px; {{ 'color:var(--gold); font-weight:600;' if s.is_captain else '' }}">
+                    {{ '★' if s.is_captain else '' }}{{ s.name_cn }}({{ '%.1f'|format(s.score) }})
+                  </span>
+                {% endfor %}
+              {% else %}
+                <span class="muted">{{ row.note or '-' }}</span>
+              {% endif %}
+            </td>
+            <td>
+              <form method="post" action="{{ url_for('nba_daily_profit') }}" style="margin:0;">
+                <input type="hidden" name="slate_date" value="{{ row.slate_date }}">
+                <input type="hidden" name="game_key" value="{{ row.game_key }}">
+                <input type="hidden" name="next_url" value="{{ url_for('nba_profit') }}">
+                <input type="hidden" name="action" value="delete">
+                <button class="btn btn-sm btn-danger" type="submit" style="height:24px; padding:0 8px; font-size:11px;">删</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="muted">尚无实盘记录。</p>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+function switchPeriodTab(tabKey, btn) {
+  document.querySelectorAll('.period-panel').forEach(function (el) {
+    el.style.display = (el.id === 'period-' + tabKey) ? '' : 'none';
+  });
+  document.querySelectorAll('.period-tab').forEach(function (b) {
+    b.classList.toggle('btn-primary', b === btn);
+  });
+}
+function copyProfitText(btn) {
+  var text = btn.getAttribute('data-copy-text') || '';
+  var orig = btn.textContent;
+  var done = function () {
+    btn.textContent = '已复制 ✓';
+    setTimeout(function () { btn.textContent = orig; }, 1600);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(function () { fallbackCopyProfit(text, done); });
+  } else {
+    fallbackCopyProfit(text, done);
+  }
+}
+function fallbackCopyProfit(text, cb) {
+  var ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta);
+  if (cb) cb();
+}
+function wrapProfitLines(ctx, text, maxW) {
+  var out = [], line = '';
+  for (var i = 0; i < text.length; i++) {
+    var test = line + text[i];
+    if (ctx.measureText(test).width > maxW && line) { out.push(line); line = text[i]; }
+    else { line = test; }
+  }
+  if (line) out.push(line);
+  return out;
+}
+async function exportProfitCard(btn, forceDownload) {
+  var d = JSON.parse(btn.getAttribute('data-card-payload') || '{}');
+  var orig = btn.textContent;
+  btn.textContent = '生成中…';
+  try {
+    var W = 920, H = 370, PAD = 36;
+    var canvas = document.createElement('canvas');
+    canvas.width = W * 2; canvas.height = H * 2;
+    var ctx = canvas.getContext('2d');
+    ctx.scale(2, 2);
+
+    var bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#0f131d'); bg.addColorStop(1, '#171d2c');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1.5;
+    ctx.strokeRect(14, 14, W - 28, H - 28);
+
+    ctx.fillStyle = '#ff5a5f'; ctx.font = 'bold 13px -apple-system, sans-serif';
+    ctx.fillText('EVO·2K  |  2KOL2 今日NBA 实盘收益复盘', PAD, 48);
+
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 28px -apple-system, sans-serif';
+    ctx.fillText((d.title || '收益复盘') + '（' + (d.games || 0) + ' 场）', PAD, 88);
+
+    ctx.fillStyle = '#94a3b8'; ctx.font = '13px -apple-system, sans-serif';
+    ctx.fillText(d.tiers || '', PAD, 114);
+
+    var kpis = [
+      ['净收益', d.net || '-', String(d.net || '').startsWith('-') ? '#f87171' : '#34d399'],
+      ['综合 ROI', d.roi || '-', String(d.roi || '').startsWith('-') ? '#f87171' : '#34d399'],
+      ['实到 / 投入', (d.payout || '-') + ' / ' + (d.cost || '-'), '#fbbf24'],
+      ['上榜率', d.itm_rate || '-', '#7aa5ff'],
+      ['场均战力', d.avg_score || '-', '#cbd5e1']
+    ];
+    var kw = (W - PAD * 2 - 40) / 5;
+    kpis.forEach(function (k, idx) {
+      var x = PAD + idx * (kw + 10), y = 136;
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fillRect(x, y, kw, 76);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '12px -apple-system, sans-serif';
+      ctx.fillText(k[0], x + 12, y + 24);
+      ctx.fillStyle = k[2]; ctx.font = 'bold 20px -apple-system, sans-serif';
+      ctx.fillText(k[1], x + 12, y + 56);
+    });
+
+    var oy = 236;
+    ctx.fillStyle = 'rgba(122,165,255,0.10)';
+    ctx.fillRect(PAD, oy, W - PAD * 2, 86);
+    ctx.fillStyle = '#7aa5ff'; ctx.font = 'bold 13px -apple-system, sans-serif';
+    ctx.fillText('一句话复盘', PAD + 14, oy + 24);
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '15px -apple-system, sans-serif';
+    var lines = wrapProfitLines(ctx, d.one_liner || '', W - PAD * 2 - 28);
+    lines.slice(0, 2).forEach(function (ln, i) { ctx.fillText(ln, PAD + 14, oy + 50 + i * 22); });
+
+    var blob = await new Promise(function (res) { canvas.toBlob(res, 'image/png'); });
+    if (!forceDownload && navigator.clipboard && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      btn.textContent = '图片已复制 ✓';
+    } else {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'evo2k-profit-' + (d.title || 'summary') + '.png';
+      a.click();
+      btn.textContent = '已下载 ✓';
+    }
+  } catch (e) {
+    btn.textContent = '生成失败';
+  }
+  setTimeout(function () { btn.textContent = orig; }, 1800);
+}
+</script>
+{% endblock %}

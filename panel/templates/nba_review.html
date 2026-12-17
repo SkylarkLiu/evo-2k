@@ -1,0 +1,267 @@
+{% extends "base.html" %}
+{% macro render_review_card(hupu, title_badge, extra_badge='') %}
+{% set cp = hupu.card_payload %}
+<div class="nba-cap-row" style="margin-bottom:12px;">
+  <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
+    <span class="badge badge-mvp">{{ title_badge }}</span>
+    {% if extra_badge %}<span class="badge badge-blue">{{ extra_badge }}</span>{% endif %}
+    {% if cp.captain %}
+      <span class="muted">队长：<strong style="color:var(--gold);">{{ cp.captain }}</strong>（{{ cp.captain_slot }} · ×1.5 加成 +{{ cp.captain_bonus }}）</span>
+    {% endif %}
+    {% if cp.away_ctx %}<span class="muted" style="font-size:12px;">{{ cp.away_ctx }}</span>{% endif %}
+    {% if cp.home_ctx %}<span class="muted" style="font-size:12px;">· {{ cp.home_ctx }}</span>{% endif %}
+  </div>
+  <div style="display:flex; align-items:baseline; gap:18px;">
+    <div>
+      <span class="muted" style="font-size:11px;">{{ cp.power_label }}</span>
+      <span class="num" style="font-size:28px; color:var(--red-2); margin-left:6px;">{{ cp.total_power }}</span>
+    </div>
+    <div>
+      <span class="muted" style="font-size:11px;">{{ cp.cap_label }}</span>
+      <span class="num" style="font-size:20px; margin-left:6px;">{{ cp.cap_val }}</span>
+      <span class="muted" style="font-size:11px;">{{ cp.cap_sub }}</span>
+    </div>
+  </div>
+</div>
+
+<div class="nba-slot-grid">
+  {% for s in cp.slots %}
+  <div class="nba-slot-card {{ 'captain' if s.is_captain else '' }}">
+    <div class="nba-slot-top">
+      <span class="nba-pos-pill">{{ s.slot }}</span>
+      {% if s.is_captain %}
+        <span class="badge badge-mvp">★ 队长 ×1.5</span>
+      {% elif s.team %}
+        <span class="badge badge-neutral">{{ s.team }}</span>
+      {% endif %}
+    </div>
+
+    <div class="nba-player-hero">
+      <div class="nba-portrait">
+        {% if s.headshot %}
+          <img src="{{ s.headshot }}" alt="{{ s.name }}" loading="lazy">
+        {% else %}
+          <div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-weight:700; color:var(--text-2);">{{ s.name[:1] }}</div>
+        {% endif %}
+      </div>
+      <div class="nba-player-info">
+        <div class="nba-player-name" title="{{ s.name }}">{{ s.name }}</div>
+        <div class="nba-player-meta">
+          {% if s.is_captain and s.team %}<span>{{ s.team }}</span>{% endif %}
+          <span>{{ s.pos }}</span>
+        </div>
+      </div>
+    </div>
+
+    {% if s.tags %}
+      <div class="nba-factor-tags">
+        {% for tag in s.tags[:2] %}
+          <span class="nba-factor-pill {{ 'neg' if ('-' in tag or '缺阵' in tag or '偏低' in tag or '低于' in tag) else 'pos' }}">{{ tag }}</span>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <div class="nba-slot-metrics">
+      <div>
+        <div class="nba-metric-lbl">{{ s.power_label }}</div>
+        <div class="nba-metric-val" style="color:{{ 'var(--gold)' if s.is_captain else 'var(--win)' }};">{{ s.effective_power }}</div>
+        <div class="muted" style="font-size:11px;">{{ s.power_sub }}</div>
+      </div>
+      <div>
+        <div class="nba-metric-lbl">{{ s.right_label }}</div>
+        <div class="nba-metric-val">{{ s.right_val }}</div>
+        <div class="muted" style="font-size:11px;">{{ s.right_sub }}</div>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="nba-reason-bar">
+  <div class="nba-reason-body">
+    <span class="nba-reason-tag">{{ '战报复盘' if hupu.postgame_brief else '复盘总结' }}</span>
+    <div class="nba-reason-text" style="display:grid; gap:6px; margin-top:4px;">
+      {% if hupu.postgame_brief %}
+        <div>{{ hupu.postgame_brief.text }}</div>
+      {% else %}
+      {% for b in (hupu.summary_bullets or [hupu.one_liner]) %}
+        {% set _clean = b[2:] if b.startswith('• ') else b %}
+        {% if '：' in _clean %}
+          {% set _head, _body = _clean.split('：', 1) %}
+          <div><strong style="color:var(--gold);">• {{ _head }}：</strong>{{ _body }}</div>
+        {% else %}
+          <div>{{ b }}</div>
+        {% endif %}
+      {% endfor %}
+      {% endif %}
+    </div>
+  </div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; flex-shrink:0;">
+    <button type="button" class="btn btn-sm nba-copy-btn" data-copy-text="{{ hupu.hupu_text | e }}" onclick="copyHupuPost(this)">复制虎扑复盘文案</button>
+    <button type="button" class="btn btn-sm nba-copy-btn" data-card-payload="{{ cp | tojson | forceescape }}" onclick="copyHupuCardImage(this, false)">复制卡片图片</button>
+    <button type="button" class="btn btn-sm nba-copy-btn" data-card-payload="{{ cp | tojson | forceescape }}" onclick="copyHupuCardImage(this, true)" title="下载高清 PNG 复盘卡片">下载图片</button>
+  </div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">比赛复盘<small>模型推荐复盘 · 官方实盘复盘 · 与预测同款 5 头像虎扑复盘卡片</small></h1>
+  </div>
+  <div class="toolbar">
+    <form method="get" action="{{ url_for('nba_review') }}" style="margin:0; display:inline-flex; gap:8px; align-items:center;">
+      <select name="date" onchange="this.form.submit()" style="height:34px;">
+        {% for d in available_dates %}
+          <option value="{{ d }}" {{ 'selected' if d == slate_date else '' }}>{{ d }}</option>
+        {% endfor %}
+      </select>
+    </form>
+    <form method="post" action="{{ url_for('nba_daily_review') }}" style="margin:0; display:inline-flex;">
+      <input type="hidden" name="slate_date" value="{{ slate_date }}">
+      <input type="hidden" name="next_url" value="{{ url_for('nba_review', date=slate_date) }}">
+      <button class="btn btn-primary btn-sm" type="submit" data-loading="正在拉取完赛数据并生成复盘…">复盘当日完赛</button>
+    </form>
+    {% if day_hupu_text %}
+      <button type="button" class="btn btn-sm nba-copy-btn" data-copy-text="{{ day_hupu_text | e }}" onclick="copyHupuPost(this)">复制当日汇总虎扑文案</button>
+    {% endif %}
+    <a class="btn btn-sm" href="{{ url_for('nba_profit') }}">前往收益复盘 →</a>
+  </div>
+</div>
+
+{% if notice %}
+  <div class="alert alert-win" style="margin-bottom:14px;">{{ notice }}</div>
+{% endif %}
+{% if error %}
+  <div class="alert alert-loss" style="margin-bottom:14px;">{{ error }}</div>
+{% endif %}
+
+<!-- 1. 模型推荐阵容赛后复盘（与预测完全同款 5 头像卡片 + 一句话复盘） -->
+{% if reviewed_games %}
+<div class="shell" style="margin-bottom:18px;">
+  <div class="core">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">Model Recommendation Review · {{ slate_date }}</span>
+        <h2 class="card-title">模型推荐阵容复盘<span class="cn">{{ reviewed_games|length }} 场已完赛 · 支持直接复制虎扑同款卡片</span></h2>
+      </div>
+    </div>
+
+    <div style="display:grid; gap:20px;">
+      {% for g in reviewed_games %}
+      {% if g.model_hupu %}
+      <div style="padding:16px; border:1px solid var(--line); border-radius:14px; background:var(--bg-2);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+          <strong style="font-size:16px;">{{ g.away_cn }} @ {{ g.home_cn }}{% if g.away_score is not none and g.home_score is not none %}（终场 {{ g.away_score }}:{{ g.home_score }}）{% endif %}</strong>
+          <a class="btn btn-sm" href="{{ url_for('nba_daily', date=slate_date) }}">查看原预测单场</a>
+        </div>
+        {{ render_review_card(g.model_hupu, '模型推荐复盘', ('达成率 ' ~ ('%.1f'|format(g.review.accuracy_pct)) ~ '%') if (g.review and g.review.accuracy_pct is not none) else '') }}
+      </div>
+      {% elif g.review.postgame_brief %}
+      <div class="nba-reason-bar">
+        <strong>{{ g.away_cn }} @ {{ g.home_cn }}</strong>
+        <span class="nba-reason-text">{{ g.review.postgame_brief.text }}</span>
+        <button type="button" class="btn btn-sm nba-copy-btn" data-copy-text="{{ g.review.postgame_brief.text | e }}" onclick="copyHupuPost(this)">复制战报</button>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- 2. 当日官方实盘提交阵容复盘（同样升级为 5 头像卡片 + 一句话复盘） -->
+<div class="shell" style="margin-bottom:18px;">
+  <div class="core">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">Official Lineup Review · {{ slate_date }}</span>
+        <h2 class="card-title">官方实盘阵容复盘<span class="cn">{{ day_official_history|length }} 场参与记录</span></h2>
+      </div>
+    </div>
+
+    {% if day_official_history %}
+    <div style="display:grid; gap:20px;">
+      {% for h in day_official_history %}
+      <div style="padding:16px; border:1px solid var(--line); border-radius:14px; background:var(--bg-2);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+          <strong style="font-size:16px;">{{ h.matchup_cn or h.game_key }}</strong>
+          <span class="badge {{ 'badge-mvp' if h.tier == 'T1' else ('badge-win' if h.tier == 'T2' else ('badge-blue' if h.tier == 'T3' else ('badge-warn' if h.tier == 'T4' else 'badge-neutral'))) }}">
+            {{ (h.tier if h.tier != 'NONE' else '未上榜') if h.settled else '待结算' }}
+          </span>
+        </div>
+        {% if h.hupu %}
+          {{ render_review_card(h.hupu, h.hupu.card_payload.label, ('排名 #' ~ h.official_rank) if h.official_rank else '') }}
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+      <p class="muted" style="margin:6px 0;">{{ slate_date }} 暂无官方参与记录（可切换上方日期，或前往「收益复盘」同步全部历史）。</p>
+    {% endif %}
+  </div>
+</div>
+
+<!-- 3. 复盘验证集与离线单变量消融回测 -->
+{% set bt = backtest_report %}
+<div class="shell">
+  <div class="core">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">Validation Dataset & Ablation Backtest · 历史样本与模拟</span>
+        <h2 class="card-title">复盘验证集与策略消融回测<span class="cn">线上离线统一特征管线，单变量对比 240 分钟分配 / 高方差收缩 / 环境因子</span></h2>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <span class="badge badge-blue">验证集 {{ bt.sample_count }} 场</span>
+        <span class="badge badge-win">严格赛前冻结 {{ bt.strict_pregame_count }} 场</span>
+      </div>
+    </div>
+
+    <div class="alert alert-info" style="margin-bottom:14px;">
+      <span>{{ bt.note }}</span>
+    </div>
+
+    {% if bt.strategies %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>预测策略（单变量消融）</th>
+            <th>有效 / 无解</th>
+            <th>场均实得战力</th>
+            <th>理论上限达成率</th>
+            <th>全候选 MAE / RMSE</th>
+            <th>命中最优人选</th>
+            <th>队长命中率</th>
+            <th>临场 DNP</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for st in bt.strategies %}
+          <tr class="{{ 'row-me' if st.key == bt.best_strategy_key else '' }}">
+            <td>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <strong>{{ st.name }}</strong>
+                {% if st.key == bt.best_strategy_key %}<span class="badge badge-mvp">回测领先</span>{% endif %}
+                {% if st.key == 'p1_current' %}<span class="badge badge-accent">当前启用</span>{% endif %}
+              </div>
+              <div class="muted" style="font-size:11px; white-space:normal; max-width:340px;">{{ st.desc }}</div>
+            </td>
+            <td class="n">{{ st.valid_games }} <span class="muted" style="font-size:11px;">/ {{ st.infeasible_games }}</span></td>
+            <td class="n" style="color:var(--win);">{{ '%.2f'|format(st.avg_actual_power) }}</td>
+            <td class="n" style="color:var(--gold);">{{ '%.1f'|format(st.mean_accuracy_pct) }}%</td>
+            <td class="n">{{ '%.2f'|format(st.player_mae) }} <span class="muted" style="font-size:11px;">/ {{ '%.2f'|format(st.player_rmse) }}</span></td>
+            <td class="n">{{ '%.2f'|format(st.avg_overlap) }} <span class="muted" style="font-size:11px;">/ 5</span></td>
+            <td class="n">{{ '%.1f'|format(st.captain_hit_rate) }}%</td>
+            <td class="n">{{ st.dnp_incidents }} <span class="muted" style="font-size:11px;">人次</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='hupu_card.js') }}"></script>
+{% endblock %}

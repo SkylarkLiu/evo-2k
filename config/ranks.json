@@ -1,0 +1,12 @@
+{
+  "_说明": "NBA 2K Online 2 排位赛段位配置（按从低到高排序），用于段位星级走势图与数值换算。",
+  "tiers": [
+    { "id": "d_league", "name": "发展联盟", "stars_per_div": 3, "divisions": ["III", "II", "I"], "color": "#8c96a6" },
+    { "id": "rookie", "name": "职篮新秀", "stars_per_div": 3, "divisions": ["III", "II", "I"], "color": "#5fb878" },
+    { "id": "role_player", "name": "角色球员", "stars_per_div": 4, "divisions": ["III", "II", "I"], "color": "#4ea8de" },
+    { "id": "franchise", "name": "当家球星", "stars_per_div": 4, "divisions": ["III", "II", "I"], "color": "#a78bfa" },
+    { "id": "all_star", "name": "全明星", "stars_per_div": 5, "divisions": ["III", "II", "I"], "color": "#f59e0b" },
+    { "id": "superstar", "name": "超级巨星", "stars_per_div": 5, "divisions": ["III", "II", "I"], "color": "#f97316" },
+    { "id": "hall_of_fame", "name": "名人堂", "stars_per_div": 999, "divisions": [""], "color": "#ef4444" }
+  ]
+}

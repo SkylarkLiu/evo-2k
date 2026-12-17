@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% macro arrow() %}<span class="btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17 17 7M9 7h8v8"/></svg></span>{% endmacro %}
+{% macro tag_class(t) %}{{ 'danger' if ('避坑' in t or '消极' in t or '挂机' in t) else ('warn' if '硬茬' in t else ('good' if ('黄金' in t or '传球' in t or '大闸' in t or '射手' in t) else '')) }}{% endmacro %}
+
+{% block content %}
+<div class="page-head reveal">
+  <div>
+    <span class="eyebrow">Teammates & Rivals</span>
+    <h1 class="page-title">Chemistry<small>同场数据自动沉淀，加上你自己的标签和备注，全在本机</small></h1>
+  </div>
+</div>
+
+<div class="shell reveal" style="--i:1; margin-bottom:18px;">
+  <div class="core">
+    <div class="card-head">
+      <div>
+        <span class="eyebrow">Pre-game Scouting</span>
+        <h2 class="card-title">赛前速查<span class="cn">输入开局看到的昵称，逗号分隔</span></h2>
+      </div>
+    </div>
+    <div class="scout">
+      <div class="scout-input">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="text" id="lookupInput" placeholder="板皇老张, 运球不传球, 麦迪时刻88">
+      </div>
+      <button class="btn btn-primary" type="button" id="lookupBtn" style="height:48px;">查战绩簿 {{ arrow() }}</button>
+    </div>
+    <div id="lookupResult" class="scout-result"></div>
+  </div>
+</div>
+
+<div class="toolbar reveal" style="--i:2; margin-bottom:18px; justify-content:space-between;">
+  <div class="seg">
+    <a class="{{ 'active' if relation == 'all' else '' }}" href="{{ url_for('ledger', relation='all', q=search, tag=tag, sort=sort) }}">ALL</a>
+    <a class="{{ 'active' if relation == 'ally' else '' }}" href="{{ url_for('ledger', relation='ally', q=search, tag=tag, sort=sort) }}">搭档</a>
+    <a class="{{ 'active' if relation == 'opponent' else '' }}" href="{{ url_for('ledger', relation='opponent', q=search, tag=tag, sort=sort) }}">对手</a>
+  </div>
+  <form method="get" action="{{ url_for('ledger') }}" class="toolbar" style="margin:0;">
+    <input type="hidden" name="relation" value="{{ relation }}">
+    <input type="text" name="q" value="{{ search }}" placeholder="搜昵称或备注" style="width:180px;">
+    <select name="tag">
+      <option value="">全部标签</option>
+      {% for t in preset_tags %}<option value="{{ t }}" {{ 'selected' if tag == t else '' }}>{{ t }}</option>{% endfor %}
+    </select>
+    <select name="sort">
+      <option value="games" {{ 'selected' if sort == 'games' else '' }}>同场次数</option>
+      <option value="win_rate" {{ 'selected' if sort == 'win_rate' else '' }}>同队胜率</option>
+      <option value="recent" {{ 'selected' if sort == 'recent' else '' }}>最近遇到</option>
+    </select>
+    <button class="btn" type="submit">筛选</button>
+  </form>
+</div>
+
+{% if not players %}
+<div class="shell reveal" style="--i:3"><div class="core empty">没有符合条件的玩家。打完街头对局后，同场 5 名玩家会自动收录。</div></div>
+{% else %}
+<div class="ledger-grid">
+  {% for p in players %}
+  {% set card_idx = loop.index %}
+  {% set is_ally = p.ally_games >= p.opp_games %}
+  <div class="shell reveal" style="--i:{{ [loop.index0 + 3, 12] | min }};">
+    <div class="core">
+      <div class="pcard-head">
+        <span class="avatar lg {{ '' if is_ally else 'opp' }}">{{ (p.display_name or '?')[:1] }}</span>
+        <div style="min-width:0;">
+          <div class="pcard-name">{{ p.display_name }}</div>
+          <div class="pcard-stars">{{ ('常用 ' ~ (p.top_stars | join(' · '))) if p.top_stars else '暂无球星记录' }}</div>
+          {% if p.tags %}
+          <div class="pcard-tags">{% for t in p.tags %}<span class="tag-chip {{ tag_class(t) }}">{{ t }}</span>{% endfor %}</div>
+          {% endif %}
+        </div>
+        <div class="pcard-games">
+          <div class="num">{{ p.total_games }}</div>
+          <div class="muted" style="font-size:11px;">同场</div>
+        </div>
+      </div>
+
+      <div class="duo">
+        <div class="duo-box">
+          <div class="duo-label">AS TEAMMATE · 同队</div>
+          {% if p.ally_games > 0 %}
+          <div class="duo-val num" style="color:var(--win);">{{ '%.0f'|format(p.ally_win_rate or 0) }}%<small>{{ p.ally_wins }}胜 {{ p.ally_games - p.ally_wins }}负</small></div>
+          <div class="meter green"><span style="width:{{ p.ally_win_rate or 0 }}%;"></span></div>
+          <div class="duo-sub">场均 {{ p.ally_avg_pts or 0 }}分 {{ p.ally_avg_reb or 0 }}板 {{ p.ally_avg_ast or 0 }}助 · 三分 {{ p.ally_fg3_pct if p.ally_fg3_pct is not none else '-' }}%</div>
+          {% else %}
+          <div class="duo-val num" style="color:var(--dim);">--</div>
+          <div class="duo-sub">还没同队过</div>
+          {% endif %}
+        </div>
+        <div class="duo-box">
+          <div class="duo-label">AS RIVAL · 交手</div>
+          {% if p.opp_games > 0 %}
+          <div class="duo-val num" style="color:var(--red-2);">{{ p.opp_wins_against }}-{{ p.opp_games - p.opp_wins_against }}<small>我方战绩</small></div>
+          <div class="meter red"><span style="width:{{ p.opp_win_rate_against or 0 }}%;"></span></div>
+          <div class="duo-sub">他场均 {{ p.opp_avg_pts or 0 }} 分</div>
+          {% else %}
+          <div class="duo-val num" style="color:var(--dim);">--</div>
+          <div class="duo-sub">还没交过手</div>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if p.note %}<div class="note">{{ p.note }}</div>{% endif %}
+
+      <details class="drawer">
+        <summary>编辑标签 / 备注 · 最近 {{ p.recent_matches|length }} 场同场</summary>
+        <form method="post" action="{{ url_for('update_ledger') }}" style="margin-top:12px;">
+          <input type="hidden" name="nickname" value="{{ p.display_name }}">
+          <input type="hidden" name="next" value="{{ request.full_path }}">
+          <div class="field-grid" style="grid-template-columns: 1fr 1.4fr auto;">
+            <label class="field"><span>标签</span><input type="text" name="tags" id="tags-{{ card_idx }}" value="{{ p.tags | join(', ') }}" placeholder="逗号分隔"></label>
+            <label class="field"><span>备注</span><input type="text" name="note" value="{{ p.note }}" placeholder="挡拆顺下很稳 / 死不传球"></label>
+            <button class="btn btn-primary" type="submit">保存 {{ arrow() }}</button>
+          </div>
+          <div class="pcard-tags">
+            {% for pt in preset_tags %}<span class="tag-chip" onclick="appendTag('tags-{{ card_idx }}', '{{ pt }}')">+ {{ pt }}</span>{% endfor %}
+          </div>
+        </form>
+        {% if p.recent_matches %}
+        <div class="table-wrap" style="margin-top:12px;">
+          <table>
+            <thead><tr><th>时间</th><th>关系</th><th>赛果</th><th>比分</th><th>球星</th><th>分/板/助</th></tr></thead>
+            <tbody>
+              {% for rm in p.recent_matches %}
+              <tr class="clickable" onclick="location.href='{{ url_for('matches', id=rm.match_id) }}'">
+                <td>{{ rm.played_at[5:16] }}</td>
+                <td><span class="badge {{ 'badge-blue' if rm.side == 'ally' else 'badge-accent' }}">{{ '队友' if rm.side == 'ally' else '对手' }}</span></td>
+                <td><span class="badge {{ 'badge-win' if rm.result == 'W' else 'badge-loss' }}">{{ 'W' if rm.result == 'W' else 'L' }}</span></td>
+                <td class="n">{{ rm.score }}</td>
+                <td>{{ rm.star_name or '-' }}</td>
+                <td class="n">{{ rm.points or 0 }}/{{ rm.rebounds or 0 }}/{{ rm.assists or 0 }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </details>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<script>
+  function appendTag(id, tag) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var parts = el.value.split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (parts.indexOf(tag) === -1) { parts.push(tag); el.value = parts.join(', '); }
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  async function runLookup() {
+    var q = document.getElementById('lookupInput').value.trim();
+    var box = document.getElementById('lookupResult');
+    if (!q) { box.innerHTML = ''; return; }
+    var res = await fetch('/api/ledger/lookup?names=' + encodeURIComponent(q));
+    var data = await res.json();
+    if (!data.matches || !data.matches.length) {
+      box.innerHTML = '<div class="scout-hit muted">战绩簿里没有这些人，都是新面孔。</div>';
+      return;
+    }
+    box.innerHTML = data.matches.map(function (m, i) {
+      var tags = (m.tags || []).map(function (t) { return '<span class="badge badge-accent">' + esc(t) + '</span>'; }).join(' ');
+      var ally = m.ally_games > 0 ? '同队 ' + m.ally_wins + '/' + m.ally_games + '（' + m.ally_win_rate + '%）' : '未同队';
+      var opp = m.opp_games > 0 ? '交手 ' + m.opp_wins_against + '-' + (m.opp_games - m.opp_wins_against) : '未交手';
+      return '<div class="scout-hit" style="animation-delay:' + (i * 80) + 'ms">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;"><strong class="pcard-name" style="font-size:19px;">' + esc(m.display_name) + '</strong>' + tags + '</div>' +
+        '<div class="muted" style="margin-top:6px;">' + ally + ' · ' + opp + '</div>' +
+        (m.note ? '<div class="note" style="margin-top:10px;">' + esc(m.note) + '</div>' : '') +
+        '</div>';
+    }).join('');
+  }
+
+  document.getElementById('lookupBtn').addEventListener('click', runLookup);
+  document.getElementById('lookupInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') runLookup(); });
+</script>
+{% endblock %}

@@ -1,0 +1,19 @@
+# Evo-2K 依赖清单（Python 3.10+）
+# 说明：
+# - 仅运行本机战绩看板、数据库、搭档/对手战绩簿与离线测试：安装下方基础依赖
+# - Windows 上开启真实游戏截屏 + OCR 识别：取消注释并安装下方识别与桌面壳依赖
+
+# 基础运行（跨平台：面板 + 图像处理 + 测试）
+Flask>=3.1.0
+numpy>=1.26.0
+Pillow>=10.4.0
+requests>=2.32.4
+
+# --- Windows 实机识别与桌面托盘（部署到 Windows 2KOL2 机器时安装） ---
+# opencv-python-headless>=4.10.0   # 轮廓模板匹配与图像预处理（不要同时装 opencv-python）
+# rapidocr>=3.0.0                  # 本地离线中文/数字 OCR 引擎
+# onnxruntime>=1.19.0              # RapidOCR 推理后端
+# mss>=10.0.0                      # 备用低频截屏
+# comtypes>=1.4.0                  # Windows Graphics Capture (WGC) 窗口采集（推荐，对 ACE 更友好）
+# pywebview>=5.3.0                 # Windows WebView2 独立应用窗口
+# pystray>=0.19.5                  # 系统托盘图标

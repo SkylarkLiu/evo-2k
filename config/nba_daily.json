@@ -1,0 +1,64 @@
+{
+  "_说明": "2KOL2 今日NBA 活动规则、工资帽推算模型与每日 09:00 自动更新配置",
+  "rules": {
+    "salary_cap": 100000,
+    "salary_reserve": 0,
+    "captain_multiplier": 1.5,
+    "positions": ["G1", "G2", "F1", "F2", "C"],
+    "player_position_types": ["G", "F", "C", "G/F", "F/C"],
+    "power_weights": {
+      "pts": 1.0,
+      "reb": 1.25,
+      "ast": 1.5,
+      "stl": 2.0,
+      "blk": 2.0,
+      "fg3m": 0.5,
+      "tov": -0.5,
+      "double_double": 1.5,
+      "triple_double": 3.0,
+      "stack_dd_td": true
+    }
+  },
+  "salary_model": {
+    "_说明": "基于 15 组跨 4 队 2KOL2 实盘冻结快照验证：x = 球队近10场已完赛比赛(含NBA杯，缺阵计0)该球员总战力 ÷ 10；工资 = round_100(800 × x + 3000)，15 组实盘中 14 组严格零误差、1 组仅差 100",
+    "quad_coeff": 0.0,
+    "slope": 800.0,
+    "intercept": 3000.0,
+    "min_salary": 3000,
+    "max_salary": 70000,
+    "step": 100,
+    "basis": "team_last_10",
+    "source": "exact_linear_800x_3000",
+    "r_squared": 0.99999,
+    "mae": 6.7,
+    "sample_count": 15
+  },
+  "injury_policy": {
+    "exclude_doubtful": true,
+    "exclude_questionable_default": false,
+    "questionable_risk_factor": 0.78,
+    "returning_minute_factor": 0.78,
+    "min_recent_games_in_14d": 1,
+    "min_avg_minutes": 6.0
+  },
+  "schedule": {
+    "enabled": true,
+    "hupu_enabled": false,
+    "daily_time": "09:00",
+    "official_games_only": true,
+    "morning_check_session": true,
+    "auto_submit_enabled": true,
+    "auto_buy_ticket_enabled": true,
+    "auto_submit_time": "10:00",
+    "live_enabled": true,
+    "cutoff_mode": "prev_day_2359",
+    "lock_minutes": 0,
+    "predict_day_offset": 1,
+    "review_enabled": true,
+    "morning_review_enabled": true,
+    "afternoon_odds_enabled": true,
+    "review_time": "15:00",
+    "review_day_offset": 0,
+    "timezone_offset_hours": 8
+  }
+}

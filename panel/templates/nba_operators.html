@@ -1,0 +1,327 @@
+{% extends "base.html" %}
+{% macro arrow() %}<span class="btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17 17 7M9 7h8v8"/></svg></span>{% endmacro %}
+
+{% block content %}
+<div class="page-head reveal">
+  <div>
+    <span class="eyebrow">Algorithm Operators & Search Bounds</span>
+    <h1 class="page-title">NBA 算子设置<small>集中管理全部预测算子的启用开关、当前生效值与离线 Walk-Forward 人工考虑范围</small></h1>
+  </div>
+  <div style="display:flex; gap:10px; align-items:center;">
+    <a class="btn" href="{{ url_for('nba_daily') }}">返回今日NBA</a>
+    <form method="post" action="{{ url_for('nba_operators_reset') }}" onsubmit="return confirm('确认将全部 16 个算子及考虑范围恢复为默认经验值？');" style="margin:0;">
+      <button class="btn" type="submit">恢复默认</button>
+    </form>
+  </div>
+</div>
+
+{% if saved %}
+<div class="alert alert-ok reveal" style="--i:1">
+  <span class="alert-icon">✓</span>
+  <span>算子配置与考虑范围已保存（<code>data/nba_daily_settings.json</code>）。线上预测与离线 Walk-Forward 寻优将立即读取最新范围。</span>
+</div>
+{% endif %}
+
+{% if reset_done %}
+<div class="alert alert-warn reveal" style="--i:1">
+  <span class="alert-icon">↺</span>
+  <span>已恢复全部算子与考虑范围至默认经验初值。</span>
+</div>
+{% endif %}
+
+<style>
+  .op-grid { display: grid; gap: 14px; }
+  .op-row {
+    display: grid;
+    grid-template-columns: minmax(240px, 1.55fr) 110px minmax(260px, 1.35fr);
+    gap: 14px;
+    align-items: center;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--bg-soft, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.08));
+  }
+  .op-row.is-disabled { opacity: 0.55; }
+  .op-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .op-name { font-weight: 600; font-size: 14px; }
+  .op-key { font-size: 11px; opacity: 0.7; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .op-desc { font-size: 12px; opacity: 0.78; line-height: 1.45; }
+  .op-badge {
+    display: inline-block;
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    opacity: 0.85;
+  }
+  .op-badge.hist { color: #34d399; }
+  .op-badge.live { color: #fbbf24; }
+  .op-range-inputs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .op-range-inputs label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; opacity: 0.85; }
+  .op-range-inputs input, .op-val-input {
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    background: var(--bg, rgba(0,0,0,0.2));
+    color: inherit;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .op-bar-wrap { margin-top: 6px; }
+  .op-bar-track {
+    position: relative;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.22);
+    overflow: hidden;
+  }
+  .op-bar-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: #38bdf8;
+    border-radius: 999px;
+  }
+  .op-bar-dot {
+    position: absolute;
+    top: -2px;
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    border-radius: 50%;
+    background: #f8fafc;
+    border: 2px solid #0ea5e9;
+  }
+  .op-meta { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.72; margin-top: 4px; }
+  .wf-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .wf-table th, .wf-table td { padding: 9px 10px; border-bottom: 1px solid var(--border, rgba(255,255,255,0.08)); text-align: right; }
+  .wf-table th:first-child, .wf-table td:first-child { text-align: left; }
+  .wf-pos { color: #34d399; font-weight: 600; }
+  .wf-neg { color: #f87171; font-weight: 600; }
+  @media (max-width: 900px) {
+    .op-row { grid-template-columns: 1fr; }
+  }
+</style>
+
+<form method="post" action="{{ url_for('nba_operators') }}" id="operatorsForm">
+  <section class="bento">
+    {% for group in operator_groups %}
+    <div class="shell span-12 reveal" style="--i:{{ loop.index + 1 }}">
+      <div class="core">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">{{ group.sub }}</span>
+            <h2 class="card-title">{{ group.title }}</h2>
+          </div>
+          <span class="muted" style="font-size:12px;">共 {{ group["items"] | length }} 个算子</span>
+        </div>
+
+        <div class="op-grid">
+          {% for op in group["items"] %}
+          <div class="op-row {{ 'is-disabled' if not op.enabled else '' }}" data-op-row="{{ op.key }}" data-hard-min="{{ op.hard_min }}" data-hard-max="{{ op.hard_max }}">
+            <div>
+              <div class="op-head">
+                <label class="check" style="margin:0; gap:6px;">
+                  <input type="checkbox" name="op__{{ op.key }}__enabled" value="1" {{ 'checked' if op.enabled else '' }} data-op-toggle>
+                  <span class="op-name">{{ op.name }}</span>
+                </label>
+                <span class="op-key">{{ op.key }}</span>
+                {% if op.history_verifiable %}
+                <span class="op-badge hist">历史全赛季可验证</span>
+                {% else %}
+                <span class="op-badge live">需赛前真实伤病快照</span>
+                {% endif %}
+              </div>
+              <div class="op-desc">{{ op.desc }}</div>
+            </div>
+
+            <div>
+              <label style="display:flex; flex-direction:column; gap:4px; font-size:11px; opacity:0.85;">
+                <span>当前生效值{% if op.unit %} ({{ op.unit }}){% endif %}</span>
+                {% if op.kind == 'bool' %}
+                <select class="op-val-input" name="op__{{ op.key }}__value">
+                  <option value="1" {{ 'selected' if op.value else '' }}>开启 (True)</option>
+                  <option value="0" {{ 'selected' if not op.value else '' }}>关闭 (False)</option>
+                </select>
+                {% else %}
+                <input class="op-val-input" type="number" name="op__{{ op.key }}__value"
+                       value="{{ op.value }}" min="{{ op.hard_min }}" max="{{ op.hard_max }}" step="any" data-op-val>
+                {% endif %}
+              </label>
+              <div class="muted" style="font-size:11px; margin-top:4px;">默认: {{ op.default }}</div>
+            </div>
+
+            <div>
+              {% if op.kind == 'bool' %}
+              <div class="muted" style="font-size:12px;">布尔开关算子：离线消融固定对比 <code>True / False</code> 两档。</div>
+              {% else %}
+              <div class="op-range-inputs">
+                <label>
+                  <span>考虑下限</span>
+                  <input type="number" name="op__{{ op.key }}__range_min" value="{{ op.range_min }}" min="{{ op.hard_min }}" max="{{ op.hard_max }}" step="any" data-op-min>
+                </label>
+                <label>
+                  <span>考虑上限</span>
+                  <input type="number" name="op__{{ op.key }}__range_max" value="{{ op.range_max }}" min="{{ op.hard_min }}" max="{{ op.hard_max }}" step="any" data-op-max>
+                </label>
+                <label>
+                  <span>搜索步长</span>
+                  <input type="number" name="op__{{ op.key }}__step" value="{{ op.step }}" min="0.001" max="{{ op.hard_max - op.hard_min }}" step="any" data-op-step>
+                </label>
+              </div>
+              <div class="op-bar-wrap">
+                <div class="op-bar-track">
+                  <div class="op-bar-fill" data-op-fill></div>
+                  <div class="op-bar-dot" data-op-dot></div>
+                </div>
+                <div class="op-meta">
+                  <span>硬边界 [{{ op.hard_min }}, {{ op.hard_max }}]</span>
+                  <span data-op-grid-label>候选网格: {{ op.grid_count }} 点</span>
+                </div>
+              </div>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+
+    <div class="shell span-12 reveal" style="--i:6">
+      <div class="core" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div class="muted" style="font-size:13px;">
+          保存后，运行 <code>python3 tools/nba_walkforward.py --scan-ranges</code> 即可严格按上方人工设定的考虑范围执行滚动前向防过拟合评估。
+        </div>
+        <button class="btn btn-primary" type="submit">保存算子与考虑范围 {{ arrow() }}</button>
+      </div>
+    </div>
+  </section>
+</form>
+
+{% if wf_report %}
+<section class="bento" style="margin-top:18px;">
+  <div class="shell span-12 reveal" style="--i:7">
+    <div class="core">
+      {% if report_is_stale %}
+      <div class="alert alert-warn" style="margin-bottom:14px;">
+        <span class="alert-icon">!</span>
+        <span>历史配置结果（指纹 <code>{{ wf_report.config_fingerprint }}</code>），当前算子配置（<code>{{ config_fp }}</code>）尚未重新验证。请重新运行 <code>python3 tools/nba_walkforward.py</code>。</span>
+      </div>
+      {% endif %}
+      <div class="card-head">
+        <div>
+          <span class="eyebrow">Latest Season Walk-Forward Report (Track A · Dev Split)</span>
+          <h2 class="card-title">开发集单变量消融结果（不触碰锁定测试期）</h2>
+        </div>
+        <span class="muted" style="font-size:12px;">
+          生成于 {{ wf_report.generated_at }} · 区间 {{ wf_report.dataset.dev_date_start or wf_report.dataset.eval_date_start }} ~ {{ wf_report.dataset.dev_date_end or wf_report.dataset.eval_date_end }} ·
+          开发集 {{ wf_report.dataset.dev_games or wf_report.dataset.eval_games }} 场 · 锁定测试集 {{ wf_report.dataset.holdout_games }} 场
+        </span>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table class="wf-table">
+          <thead>
+            <tr>
+              <th>策略 / 单变量消融</th>
+              <th>全员 MAE</th>
+              <th>已出场 MAE</th>
+              <th>分钟 MAE</th>
+              <th>阵容实得</th>
+              <th>策略上限%</th>
+              <th>DNP人次</th>
+              <th>vs 当前在线 (阵容Δ / 95% Block CI)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in wf_report.ablation %}
+            <tr>
+              <td><strong>{{ row.name }}</strong><div class="muted" style="font-size:11px;">{{ row.desc }}</div></td>
+              <td>{{ '%.3f' % row.player_mae }}</td>
+              <td>{{ '%.3f' % (row.played_player_mae or 0.0) }}</td>
+              <td>{{ '%.2f' % row.minutes_mae }}</td>
+              <td><strong>{{ '%.2f' % row.avg_actual_power }}</strong></td>
+              <td>{{ '%.1f%%' % row.mean_accuracy_pct }}</td>
+              <td>{{ row.dnp_incidents }}</td>
+              <td>
+                {% if row.key == 'current_online' %}
+                  <span class="muted">基准</span>
+                {% elif row.bootstrap_vs_current %}
+                  {% set d = row.bootstrap_vs_current.lineup_power_diff_mean %}
+                  <span class="{{ 'wf-pos' if d > 0 else ('wf-neg' if d < 0 else '') }}">
+                    {{ '%+.2f' % d }}
+                  </span>
+                  <span class="muted" style="font-size:11px;">
+                    [{{ '%+.2f' % row.bootstrap_vs_current.lineup_power_ci95[0] }}, {{ '%+.2f' % row.bootstrap_vs_current.lineup_power_ci95[1] }}]
+                  </span>
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<script>
+  (function () {
+    function numOr(el, fallback) {
+      if (!el) return fallback;
+      var v = parseFloat(el.value);
+      return Number.isFinite(v) ? v : fallback;
+    }
+    function refreshRow(row) {
+      var hmin = parseFloat(row.getAttribute('data-hard-min'));
+      var hmax = parseFloat(row.getAttribute('data-hard-max'));
+      var span = Math.max(1e-9, hmax - hmin);
+      var toggle = row.querySelector('[data-op-toggle]');
+      if (toggle) {
+        row.classList.toggle('is-disabled', !toggle.checked);
+      }
+      var minEl = row.querySelector('[data-op-min]');
+      var maxEl = row.querySelector('[data-op-max]');
+      var stepEl = row.querySelector('[data-op-step]');
+      var valEl = row.querySelector('[data-op-val]');
+      var fill = row.querySelector('[data-op-fill]');
+      var dot = row.querySelector('[data-op-dot]');
+      var label = row.querySelector('[data-op-grid-label]');
+      if (!minEl || !maxEl || !valEl || !fill || !dot) return;
+
+      var rmin = Math.max(hmin, Math.min(hmax, numOr(minEl, hmin)));
+      var rmax = Math.max(rmin, Math.min(hmax, numOr(maxEl, hmax)));
+      var val = Math.max(hmin, Math.min(hmax, numOr(valEl, rmin)));
+      var step = Math.max(0.001, numOr(stepEl, 0.05));
+
+      var leftPct = ((rmin - hmin) / span) * 100;
+      var widthPct = Math.max(1.5, ((rmax - rmin) / span) * 100);
+      var valPct = ((val - hmin) / span) * 100;
+      fill.style.left = leftPct + '%';
+      fill.style.width = widthPct + '%';
+      dot.style.left = valPct + '%';
+
+      if (label) {
+        var est = rmax <= rmin ? 1 : Math.floor((rmax - rmin) / step + 1e-9) + 1;
+        var cnt = Math.min(25, est);
+        label.textContent = est > 25 ? '候选网格: 25 点（等距覆盖）' : ('候选网格: ' + cnt + ' 点');
+      }
+    }
+
+    document.querySelectorAll('[data-op-row]').forEach(function (row) {
+      refreshRow(row);
+      row.addEventListener('input', function () { refreshRow(row); });
+      row.addEventListener('change', function () { refreshRow(row); });
+    });
+  })();
+</script>
+{% endblock %}
