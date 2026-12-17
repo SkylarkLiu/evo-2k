@@ -194,7 +194,7 @@
                 {{ row.tier if row.tier != 'NONE' else '未上榜' }}
               </span>
             </td>
-            <td class="n" style="color:#7aa5ff;">{{ '%.2f'|format(row.official_score) if row.official_score else '-' }}</td>
+            <td class="n" style="color:#7aa5ff;">{{ '%.2f'|format(row.official_score) if row.official_score is not none else '-' }}</td>
             <td class="n muted">{{ row.official_rank or '-' }}</td>
             <td class="n">{{ '%.1f'|format(row.cost_w) }}</td>
             <td class="n" style="color:var(--gold);">{{ '%.2f'|format(row.payout_w) }}</td>

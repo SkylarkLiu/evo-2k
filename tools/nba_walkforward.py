@@ -47,6 +47,7 @@ from src.nba_operators import (
     resolve_effective_operators,
 )
 from src.nba_rules import build_strategy_candidates, optimize_game_lineups
+from src.nba_strategy import LineupBacktest
 from src.paths import get_data_dir, load_nba_daily_config
 from src.storage import Storage
 
@@ -170,10 +171,14 @@ def evaluate_strategy_on_games(
     pure_l10_naive: bool = False,
     use_static_position_catalog: bool = False,
     history_proxy_mode: bool = True,
+    compare_lineup_styles: bool = True,
 ) -> dict[str, Any]:
     """在给定比赛集合上评估一组算子参数，汇报 Micro/Macro MAE、条件 MAE、DNP 率与阵容实得。"""
     rules = cfg.get("rules") or {}
-    salary_cap = int(rules.get("salary_cap", 100000)) - int(rules.get("salary_reserve", 0))
+    nominal_cap = int(rules.get("salary_cap", 100000))
+    reserve = int(rules.get("salary_reserve", 0))
+    salary_cap = nominal_cap - reserve
+    lineup_backtest = LineupBacktest(len(games)) if solve_lineups and compare_lineup_styles and not pure_l10_naive else None
     captain_mult = float(rules.get("captain_multiplier", 1.5))
 
     p_abs_errs: list[float] = []
@@ -198,7 +203,8 @@ def evaluate_strategy_on_games(
 
     for g in games:
         ev_id = str(g["espn_event_id"])
-        box_players = g["actual_boxscore"]["players"]
+        box_players = (g.get("actual_boxscore") or {}).get("players") or {}
+        scenario_data = {} if lineup_backtest is not None else None
         cands = build_strategy_candidates(
             raw_players=g["pregame_players"],
             overrides={},
@@ -207,6 +213,7 @@ def evaluate_strategy_on_games(
             use_static_position_catalog=use_static_position_catalog,
             history_proxy_mode=history_proxy_mode,
             name_resolver=get_player_cn_name,
+            rotation_scenarios=scenario_data,
         )
         if pure_l10_naive:
             # 真正的纯近 10 场算术均值基线：直接使用 l10_avg_power 与 avg_minutes，无任何轮换/概率/收缩/环境调整
@@ -247,6 +254,16 @@ def evaluate_strategy_on_games(
             continue
 
         rec = optimize_game_lineups(cands, salary_cap=salary_cap, captain_mult=captain_mult, top_k=1)
+        if lineup_backtest is not None:
+            # 不更改旧指标；新三策略共享同一候选池。
+            no_gtd = bool((cfg.get("injury_policy") or {}).get("exclude_questionable_default", False))
+            styles_rec = optimize_game_lineups(
+                cands, salary_cap=salary_cap, captain_mult=captain_mult, top_k=1, exclude_questionable=True,
+            ) if no_gtd else {**rec, "lineups": [dict(item) for item in rec["lineups"]]}
+            lineup_backtest.add_game(
+                ev_id, styles_rec, cands, nominal_cap, captain_mult, reserve, box_players,
+                rotation_scenarios=scenario_data,
+            )
         if not rec.get("lineups"):
             infeasible_games += 1
             continue
@@ -312,6 +329,7 @@ def evaluate_strategy_on_games(
         "per_game_player_mae": per_game_player_mae,
         "per_game_played_mae": per_game_played_mae,
         "per_game_lineup_power": per_game_lineup_power,
+        **({"lineup_strategies": lineup_backtest.report()} if lineup_backtest is not None else {}),
     }
 
 
@@ -488,6 +506,7 @@ def run_walkforward_analysis(
             oracle_cache=oracle_cache,
             solve_lineups=True,
             pure_l10_naive=is_pure_naive,
+            compare_lineup_styles=key == "current_online",
         )
         if res["oracle_violations"] > 0:
             raise RuntimeError(f"策略 {key} 出现 {res['oracle_violations']} 场实得超过同可行域 Oracle，请检查口径！")
@@ -525,6 +544,8 @@ def run_walkforward_analysis(
     holdout_summary: list[dict[str, Any]] = []
     ho_current: dict[str, Any] | None = None
     ho_naive: dict[str, Any] | None = None
+    holdout_lineups = None
+
     for key, name, ov, is_pure_naive in (
         ("current_online", "当前在线模型（冻结）", {}, False),
         (
@@ -552,8 +573,10 @@ def run_walkforward_analysis(
             oracle_cache=oracle_cache,
             solve_lineups=True,
             pure_l10_naive=is_pure_naive,
+            compare_lineup_styles=key == "current_online",
         )
         if key == "current_online":
+            holdout_lineups = res_ho["lineup_strategies"]
             ho_current = res_ho
         elif key == "naive_l10_pure":
             ho_naive = res_ho
@@ -637,7 +660,7 @@ def run_walkforward_analysis(
         for fi, (tr_d, va_d) in enumerate(nested_folds, 1):
             tr_g = [g for g in dev_games if g["game_date_et"] in tr_d]
             va_g = [g for g in dev_games if g["game_date_et"] in va_d]
-            va_base = evaluate_strategy_on_games(va_g, cfg, oracle_cache=oracle_cache, solve_lineups=True)
+            va_base = evaluate_strategy_on_games(va_g, cfg, oracle_cache=oracle_cache, solve_lineups=True, compare_lineup_styles=False)
             fold_data.append((fi, tr_g, va_g, va_base))
 
         for spec in OPERATOR_SPECS:
@@ -671,7 +694,8 @@ def run_walkforward_analysis(
                 fold_chosen_vals.append(best_v)
 
                 r_va = evaluate_strategy_on_games(
-                    va_g, cfg, operator_overrides={spec.key: best_v}, oracle_cache=oracle_cache, solve_lineups=True
+                    va_g, cfg, operator_overrides={spec.key: best_v}, oracle_cache=oracle_cache, solve_lineups=True,
+                    compare_lineup_styles=False,
                 )
                 oos_mae_diffs_by_day.extend(
                     _paired_day_diffs(va_g, r_va["per_game_player_mae"], va_base["per_game_player_mae"])
@@ -746,6 +770,7 @@ def run_walkforward_analysis(
         },
         "ablation": ablation_rows,
         "holdout_final": holdout_summary,
+        "lineup_strategies": {"dev": dev_current["lineup_strategies"], "holdout": holdout_lineups},
         "weekly_stability": weekly_rows,
         "range_scan": range_scan_rows,
     }
@@ -793,6 +818,21 @@ def _print_cli_report(report: dict[str, Any], report_path: Path) -> None:
             f"阵容={h['avg_actual_power']:.2f} | 上限={h['mean_accuracy_pct']:.1f}% | DNP={h['dnp_rate_pct']:.1f}% | 阵容Δ={ds_str}"
         )
 
+    def metric(value):
+        return "—" if value is None else f"{value:.2f}"
+
+    print("\n【选阵策略对照】分别统计可用率；共同样本使用三套都有实得的同一批比赛")
+    for title, split in report["lineup_strategies"].items():
+        if split is None:
+            continue
+        print(f"  {title}: 同窗 {split['sample_count']} 场 / 三套共同 {split['paired_games']} 场")
+        for row in split["styles"]:
+            common = row["paired"]
+            print(f"  {row['name']} 有解 {row['valid_games']}/{split['sample_count']} "
+                  f"({metric(row['availability_pct'])}%) / 实得样本 {row['scored_games']}，"
+                  f"场均 {metric(row['avg_actual_power'])}，共同样本场均 {metric(common['avg_actual_power'])}，"
+                  f"P20/P90 {metric(common['p20_actual'])}/{metric(common['p90_actual'])}，"
+                  f"最差20%均分 {metric(common['worst_20_avg'])}")
     print("\n" + "=" * 116)
     print("【3】按周时间稳定性（当前在线 vs 纯朴素 L10 均分基线）")
     print("=" * 116)

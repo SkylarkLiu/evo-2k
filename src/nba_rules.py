@@ -23,7 +23,7 @@ from typing import Any
 
 from .nba_names import position_name_key
 from .nba_operators import resolve_effective_operators
-from .nba_rotation import WEIGHTS, minutes, rotation_probability, returning, stat_projection, teammate_effect
+from .nba_rotation import RotationScenario, WEIGHTS, minutes, rotation_probability, returning, stat_projection, teammate_effect
 from .paths import load_json_config
 
 SLOTS: tuple[str, ...] = ("G1", "G2", "F1", "F2", "C")
@@ -316,6 +316,8 @@ def _solve_3x3(a: list[list[float]], b: list[float]) -> list[float] | None:
 def calibrate_salary_model(
     samples: list[tuple[float, int]],
     base_cfg: dict[str, Any] | None = None,
+    *,
+    fixed_step: int | None = None,
 ) -> dict[str, Any]:
     """用游戏内真实观察到的 (球队近10场场均战力x, 真实工资) 样本反推工资公式参数（最小二乘 OLS）。
 
@@ -340,7 +342,7 @@ def calibrate_salary_model(
         raise ValueError("反推斜率为非正数，请检查录入的实盘工资样本是否对应正确球员")
     lin_intercept = mean_y - lin_slope * mean_x
 
-    step = _infer_step([int(y) for y in ys])
+    step = max(1, int(fixed_step)) if fixed_step is not None else _infer_step([int(y) for y in ys])
     ss_tot = sum((y - mean_y) ** 2 for y in ys)
 
     lin_preds = [lin_slope * x + lin_intercept for x in xs]
@@ -1158,6 +1160,7 @@ def build_strategy_candidates(
     use_static_position_catalog: bool = True,
     history_proxy_mode: bool = False,
     name_resolver: Any = None,
+    rotation_scenarios: dict[str, RotationScenario] | None = None,
 ) -> list[PlayerCandidate]:
     """线上与离线回测统一使用的候选池与战力预测构建管道（零分叉、支持单变量消融与算子配置）。
 
@@ -1312,6 +1315,10 @@ def build_strategy_candidates(
     minutes_map: dict[str, tuple[float, list[str]]] = {}
     for team_code, t_rows in team_groups.items():
         if eff_use_min240:
+            if rotation_scenarios is not None:
+                rotation_scenarios[team_code] = RotationScenario(
+                    t_rows, ret_factor, eff_min_recent_w, stage1_vegas_blow
+                )
             minutes_map.update(
                 allocate_team_minutes_240(
                     t_rows,

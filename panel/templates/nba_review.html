@@ -6,7 +6,7 @@
     <span class="badge badge-mvp">{{ title_badge }}</span>
     {% if extra_badge %}<span class="badge badge-blue">{{ extra_badge }}</span>{% endif %}
     {% if cp.captain %}
-      <span class="muted">队长：<strong style="color:var(--gold);">{{ cp.captain }}</strong>（{{ cp.captain_slot }} · ×1.5 加成 +{{ cp.captain_bonus }}）</span>
+      <span class="muted">队长：<strong style="color:var(--gold);">{{ cp.captain }}</strong>（{{ cp.captain_slot }} · ×1.5{% if cp.captain_bonus %} 加成 {{ '+' if not cp.captain_bonus.startswith('-') else '' }}{{ cp.captain_bonus }}{% endif %}）</span>
     {% endif %}
     {% if cp.away_ctx %}<span class="muted" style="font-size:12px;">{{ cp.away_ctx }}</span>{% endif %}
     {% if cp.home_ctx %}<span class="muted" style="font-size:12px;">· {{ cp.home_ctx }}</span>{% endif %}
@@ -191,7 +191,7 @@
           </span>
         </div>
         {% if h.hupu %}
-          {{ render_review_card(h.hupu, h.hupu.card_payload.label, ('排名 #' ~ h.official_rank) if h.official_rank else '') }}
+          {{ render_review_card(h.hupu, h.hupu.card_payload.label, ('排名 #' ~ h.official_rank) if h.settled and h.official_rank else '') }}
         {% endif %}
       </div>
       {% endfor %}
@@ -220,6 +220,26 @@
     <div class="alert alert-info" style="margin-bottom:14px;">
       <span>{{ bt.note }}</span>
     </div>
+
+    {% if bt.lineup_strategies and bt.lineup_strategies.sample_count %}
+    {% set ls = bt.lineup_strategies %}
+    <h3>同场选阵策略对照</h3>
+    <p class="muted">同一赛前候选池 {{ ls.sample_count }} 场；共同样本指三套阵容均可计算实得的 {{ ls.paired_games }} 场。</p>
+    {% macro metric(v) %}{{ '%.2f'|format(v) if v is not none else '—' }}{% endmacro %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>策略</th><th>有解／同窗</th><th>实得样本</th><th>场均实得</th><th>共同场均</th><th>共同 P20</th><th>共同 P90</th><th>共同最差 20% 均分</th></tr></thead>
+        <tbody>
+        {% for row in ls.styles %}
+          <tr><td>{{ row.name }}</td><td>{{ row.valid_games }}／{{ ls.sample_count }}（{{ metric(row.availability_pct) }}%）</td>
+          <td>{{ row.scored_games }}</td><td>{{ metric(row.avg_actual_power) }}</td>
+          <td>{{ metric(row.paired.avg_actual_power) }}</td><td>{{ metric(row.paired.p20_actual) }}</td>
+          <td>{{ metric(row.paired.p90_actual) }}</td><td>{{ metric(row.paired.worst_20_avg) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
 
     {% if bt.strategies %}
     <div class="table-wrap">

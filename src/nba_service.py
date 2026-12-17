@@ -57,7 +57,9 @@ from .nba_official import (
     apply_official_snapshot,
     build_day_review_hupu_text,
     match_official_player,
+    normalize_cn_name,
     normalize_official_position,
+    official_history_scores,
     official_game_key,
     team_abbr_from_cn,
     verify_official_snapshot,
@@ -212,7 +214,7 @@ class NbaDailyService:
                 and game["raw_players"]
                 and (
                     review
-                    or (rec.get("model_version") != 3 and game["locked"])
+                    or (rec.get("model_version") != 4 and game["locked"])
                     or rec.get("reserve") != self.get_config()["rules"].get("salary_reserve", 0)
                 )
             ):
@@ -386,6 +388,8 @@ class NbaDailyService:
         overrides: dict[str, dict[str, Any]] | None = None,
         slate_date: str | None = None,
         game_key: str | None = None,
+        *,
+        rotation_scenarios=None,
     ) -> list[PlayerCandidate]:
         """统一调用轻量 P1 候选构建管道（240 分钟守恒分配 + 不重叠窗口收缩 + 复出限时折扣 + 按赛事隔离覆盖）。"""
         conf = cfg or self.get_config()
@@ -402,6 +406,7 @@ class NbaDailyService:
             use_shrinkage=True,
             exclude_questionable=bool(conf.get("injury_policy", {}).get("exclude_questionable_default", False)),
             name_resolver=get_player_cn_name,
+            rotation_scenarios=rotation_scenarios,
         )
 
     def optimize_raw_players(
@@ -414,12 +419,14 @@ class NbaDailyService:
         rules = conf.get("rules", {})
         injury_pol = conf.get("injury_policy", {})
         overrides = self.db.get_nba_player_overrides(slate_date=slate_date, game_key=game_key)
+        rotation_scenarios = {}
         candidates = self.build_candidates_from_raw(
             raw_players,
             overrides=overrides,
             cfg=conf,
             slate_date=slate_date,
             game_key=game_key,
+            rotation_scenarios=rotation_scenarios,
         )
         # 汇总双方球队攻防与背靠背上下文供卡片展示与推荐理由生成
         team_ctx: dict[str, dict[str, Any]] = {}
@@ -444,8 +451,9 @@ class NbaDailyService:
         result["overrides"] = overrides
         eligible = {p["player_id"] for p in result["available_players"]}
         strategy_lineups(result, [p for p in candidates if p.player_id in eligible], cap,
-                         rules.get("captain_multiplier", 1.5), reserve, team_ctx)
-        result["model_version"] = 3
+                         rules.get("captain_multiplier", 1.5), reserve, team_ctx,
+                         rotation_scenarios=rotation_scenarios)
+        result["model_version"] = 4
         result["model_config"] = {k:conf.get(k,{}) for k in ("rules","injury_policy","operators","salary_model")}
         result["injury_calibration"] = next((p["injury_calibration"] for p in raw_players if p.get("injury_calibration")), {})
         result["minutes"] = {team:round(sum(p.projected_minutes for p in candidates if p.team==team),1)
@@ -763,27 +771,83 @@ class NbaDailyService:
         return self.reoptimize_game_from_cache(slate_date, game_key)
 
     def calibrate_salary_from_samples(self, slate_date: str | None = None, force: bool = False) -> dict[str, Any]:
-        """用数据库内全部实盘样本执行残差诊断；仅当样本 >= 10 或显式 force 时才覆盖已验证的精确线性公式。"""
+        """按日期前后切分工资样本；只有未见过的比赛日也获益才自动替换现行公式。"""
+        cur_model = dict(self.get_config().get("salary_model") or DEFAULT_SALARY_MODEL)
+        step = int(cur_model.get("step") or DEFAULT_SALARY_MODEL["step"])
         rows = self.db.list_nba_salary_samples(limit=500)
-        pairs = [(float(r["l10_avg_power"]), int(r["actual_salary"])) for r in rows]
-        conf = self.get_config()
-        cur_model = dict(conf.get("salary_model") or DEFAULT_SALARY_MODEL)
-        fitted = calibrate_salary_model(pairs, base_cfg=cur_model)
-        cur_errs = [abs(estimate_salary(x, model_cfg=cur_model) - s) for x, s in pairs]
-        cur_mae = round(sum(cur_errs) / len(cur_errs), 1) if cur_errs else 0.0
-        fitted["baseline_mae"] = cur_mae
-        if not force and len(pairs) < 10 and cur_model.get("source") == "exact_linear_800x_3000":
-            fitted["applied"] = False
+        grouped: dict[str, list[tuple[float, int]]] = {}
+        seen: set[tuple[str, str]] = set()
+        for row in rows:  # 数据库已按日期/录入顺序倒序，保留该日该球员的最后一条
+            try:
+                day = date.fromisoformat(str(row.get("sample_date") or "")).isoformat()
+                power, salary = float(row["l10_avg_power"]), int(row["actual_salary"])
+            except (ValueError, TypeError, KeyError):
+                continue
+            identity = normalize_cn_name(str(row.get("player_name") or row.get("player_id") or ""))
+            if not identity or not (0.0 < power < float("inf")) or salary <= 0 or (day, identity) in seen:
+                continue
+            seen.add((day, identity))
+            grouped.setdefault(day, []).append((power, salary))
+        days = sorted(grouped)
+        pairs = [pair for day in days for pair in grouped[day]]
+
+        def errors(model, observations):
+            return [abs(estimate_salary(x, model_cfg=model) - y) for x, y in observations]
+
+        diagnostics = {
+            "applied": False, "sample_count": len(pairs), "sample_days": len(days),
+            "baseline_mae": round(sum(errors(cur_model, pairs)) / len(pairs), 1) if pairs else None,
+        }
+        try:
+            fitted = calibrate_salary_model(pairs, base_cfg=cur_model, fixed_step=step)
+        except ValueError as exc:
+            return {**cur_model, **diagnostics, "note": f"保留现行公式：{exc}"}
+        fitted.update(diagnostics)
+        # force 参数兼容旧调用者，但不再允许跳过日期留出验证。
+        n_holdout_days = max(2, (len(days) + 4) // 5)
+        train_days, holdout_days = days[:-n_holdout_days], days[-n_holdout_days:]
+        train = [pair for day in train_days for pair in grouped[day]]
+        held = [pair for day in holdout_days for pair in grouped[day]]
+        if len(train_days) < 2 or len(train) < 20 or len(held) < 10:
             fitted["note"] = (
-                f"当前仅 {len(pairs)} 条样本，已保护经 15 组实盘验证的精确公式 800x+3000（现行公式 MAE={cur_mae}；"
-                f"样本拟合 MAE={fitted['mae']}），满 10 条样本后才允许覆盖。"
+                f"仅诊断，不改现行公式或 {step:,} 元步长：去重后 {len(pairs)} 条／{len(days)} 日；"
+                "需至少 2 个较早比赛日共 20 条训练样本、最近至少 2 日共 10 条留出样本。"
             )
             return fitted
-        fitted["applied"] = True
-        self.update_config({"salary_model": fitted})
+
+        try:
+            candidate = calibrate_salary_model(train, base_cfg=cur_model, fixed_step=step)
+        except ValueError as exc:
+            return {**fitted, "note": f"训练日期未能拟合，保留现行公式：{exc}"}
+        # 不因少数训练样本改动工资的结构性边界或战力窗口。
+        for key in ("basis", "min_salary", "max_salary"):
+            if key in cur_model:
+                candidate[key] = cur_model[key]
+        daily = []
+        for day in holdout_days:
+            obs = grouped[day]
+            old, new = errors(cur_model, obs), errors(candidate, obs)
+            daily.append((sum(old) / len(obs), sum(new) / len(obs)))
+        old_mae = sum(old for old, _ in daily) / len(daily)
+        new_mae = sum(new for _, new in daily) / len(daily)
+        old_exact = errors(cur_model, held).count(0)
+        new_exact = errors(candidate, held).count(0)
+        saved_diagnostics = {
+            **diagnostics, "training_sample_count": len(train), "holdout_sample_count": len(held),
+            "holdout_dates": holdout_days, "holdout_baseline_mae": round(old_mae, 1),
+            "holdout_mae": round(new_mae, 1),
+        }
+        passed = (old_mae - new_mae >= max(25.0, 0.05 * old_mae)
+                  and all(new <= old for old, new in daily)
+                  and new_exact >= old_exact)
+        if not passed:
+            return {**candidate, **saved_diagnostics,
+                    "note": f"留出日期 MAE {old_mae:.1f} → {new_mae:.1f}，未通过门槛，保留现行公式。"}
+        self.update_config({"salary_model": candidate})
         if slate_date:
             self.reoptimize_date_from_cache(slate_date)
-        return fitted
+        return {**candidate, **saved_diagnostics, "applied": True,
+                "note": f"留出 {len(held)} 条 MAE {old_mae:.1f} → {new_mae:.1f}，已启用；步长仍为 {step:,} 元。"}
 
     def _ensure_event_id(self, game: dict[str, Any]) -> str:
         ev_id = str(game.get("espn_event_id") or "").strip()
@@ -1537,7 +1601,8 @@ class NbaDailyService:
                     if h.get("guess_date"):
                         by_gd.setdefault(h["guess_date"], []).append(h)
                 for gd, items in by_gd.items():
-                    if items and all(int(x.get("settled") or 0) == 1 for x in items):
+                    # 旧记录曾把非零战力误当作结算；至少重新确认一次，再允许增量跳过。
+                    if items and all(x.get("settled") and x.get("score_known") is not None for x in items):
                         skip_dates.add(gd)
             data = cli.fetch_all_history(with_ranks=with_ranks, skip_guess_dates=skip_dates)
         except SessionExpiredError as exc:
@@ -1560,8 +1625,7 @@ class NbaDailyService:
             if not slate_date or not game_key or not mydata:
                 continue
 
-            off_total = float(mydata.get("fSumScore") or 0.0)
-            settled = str(h.get("iDataStatus") or "") in ("4", "5") or off_total > 0
+            settled, off_total, player_scores = official_history_scores(h)
             off_point = int(float(mydata.get("iPoint") or 0))
             payout_w = round(off_point / 10000.0, 4)
             cost_w = 5.0
@@ -1578,7 +1642,7 @@ class NbaDailyService:
                 pid = str(mydata.get(f"player{idx_i}") or "")
                 pi = pinfo_map.get(pid) or {}
                 is_cap = bool(pid and pid == king_id)
-                sc_val = float(mydata.get("iKingPlayerScore" if is_cap else f"iPos{idx_i}PlayerScore") or 0.0)
+                sc_val = player_scores[idx_i - 1] if pid else None
                 slots.append(
                     {
                         "slot": slot_code,
@@ -1586,6 +1650,7 @@ class NbaDailyService:
                         "name_cn": str(pi.get("sPlayerName") or pid),
                         "position": normalize_official_position(str(pi.get("iPosition") or "")),
                         "score": sc_val,
+                        "score_known": sc_val is not None,
                         "is_captain": is_cap,
                     }
                 )
@@ -1628,7 +1693,7 @@ class NbaDailyService:
                         "net_profit_w": net_profit_w,
                         "roi_pct": roi_pct,
                         "is_actual": 1,
-                        "note": f"官方实盘同步（战力 {off_total:.2f}）",
+                        "note": f"官方实盘同步（战力 {off_total:.2f}）" if off_total is not None else "官方实盘同步（战力未返回）",
                     },
                     preserve_actual=False,
                 )

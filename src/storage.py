@@ -238,6 +238,7 @@ CREATE TABLE IF NOT EXISTS nba_official_history (
     matchup_cn       TEXT NOT NULL DEFAULT '',
     settled          INTEGER NOT NULL DEFAULT 0,
     official_score   REAL NOT NULL DEFAULT 0.0,
+    score_known      INTEGER,
     official_rank    INTEGER,
     tier             TEXT NOT NULL DEFAULT 'NONE',
     payout_w         REAL NOT NULL DEFAULT 0.0,
@@ -334,6 +335,9 @@ class Storage:
             for col_name, col_def in migrations:
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE nba_daily_slates ADD COLUMN {col_name} {col_def}")
+            official_cols = {r["name"] for r in conn.execute("PRAGMA table_info(nba_official_history)")}
+            if "score_known" not in official_cols:
+                conn.execute("ALTER TABLE nba_official_history ADD COLUMN score_known INTEGER")
             hist_cols = {r["name"] for r in conn.execute("PRAGMA table_info(nba_hist_games)")}
             for name, decl in (("vegas_over_under", "REAL"), ("vegas_home_spread", "REAL"),
                                ("vegas_details", "TEXT DEFAULT ''"), ("vegas_provider", "TEXT DEFAULT ''")):
@@ -1945,16 +1949,21 @@ class Storage:
                 """
                 INSERT INTO nba_official_history (
                     slate_date, game_key, guess_date, contest_id, matchup_cn,
-                    settled, official_score, official_rank, tier,
+                    settled, official_score, score_known, official_rank, tier,
                     payout_w, cost_w, net_profit_w, slots_json,
                     top1_score, t4_cutoff_score, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(slate_date, game_key) DO UPDATE SET
                     guess_date      = CASE WHEN excluded.guess_date != '' THEN excluded.guess_date ELSE nba_official_history.guess_date END,
                     contest_id      = CASE WHEN excluded.contest_id != '' THEN excluded.contest_id ELSE nba_official_history.contest_id END,
                     matchup_cn      = CASE WHEN excluded.matchup_cn != '' THEN excluded.matchup_cn ELSE nba_official_history.matchup_cn END,
                     settled         = excluded.settled,
-                    official_score  = excluded.official_score,
+                    official_score  = CASE WHEN excluded.score_known = 1 THEN excluded.official_score
+                                           ELSE nba_official_history.official_score END,
+                    score_known     = CASE WHEN excluded.score_known = 1 THEN 1
+                                           WHEN nba_official_history.score_known = 1 THEN 1
+                                           WHEN nba_official_history.score_known IS NULL AND nba_official_history.official_score != 0 THEN 1
+                                           ELSE 0 END,
                     official_rank   = COALESCE(excluded.official_rank, nba_official_history.official_rank),
                     tier            = excluded.tier,
                     payout_w        = excluded.payout_w,
@@ -1972,7 +1981,8 @@ class Storage:
                     str(entry.get("contest_id") or ""),
                     str(entry.get("matchup_cn") or ""),
                     1 if entry.get("settled") else 0,
-                    float(entry.get("official_score") or 0.0),
+                    float(entry["official_score"]) if entry.get("official_score") is not None else 0.0,
+                    int(entry.get("official_score") is not None),
                     entry.get("official_rank"),
                     str(entry.get("tier") or "NONE").upper(),
                     float(entry.get("payout_w") or 0.0),
@@ -1998,6 +2008,8 @@ class Storage:
         out = []
         for r in rows:
             d = dict(r)
+            if d["score_known"] == 0 or (d["score_known"] is None and d["official_score"] == 0):
+                d["official_score"] = None
             try:
                 d["slots"] = json.loads(d.get("slots_json") or "[]")
             except json.JSONDecodeError:

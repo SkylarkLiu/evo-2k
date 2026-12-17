@@ -1,6 +1,9 @@
 """赛前轮换与分项预测。所有估算仅依赖随场次保存的赛前特征。"""
 
+from dataclasses import dataclass
 from statistics import fmean, median
+
+import numpy as np
 
 WEIGHTS = {
     "pts": 1,
@@ -105,7 +108,7 @@ def minutes(rows, ret_factor, min_recent_weight=0.55, vegas_blowout_penalty=0.0)
             ceiling = min(ceiling, avg * ret_factor)
             base = min(base, ceiling)
             tags[pid].insert(0, f"复出限时×{ret_factor:.2f}")
-        elif prob < 1:
+        elif prob < 1 or r.get("conditional_injury_limit"):
             ceiling = min(ceiling, base)
         else:
             spread = p.get("vegas_home_spread")
@@ -125,7 +128,7 @@ def minutes(rows, ret_factor, min_recent_weight=0.55, vegas_blowout_penalty=0.0)
     if len(active) < 6:
         # 残缺名单不能凑满全场，只有近期出场的同位置队友缺阵才补位。
         for r in active:
-            if returning(r):
+            if returning(r) or r.get("conditional_injury_limit"):
                 continue
             if any(
                 t["avail"] in ("OUT", "DOUBTFUL")
@@ -139,7 +142,7 @@ def minutes(rows, ret_factor, min_recent_weight=0.55, vegas_blowout_penalty=0.0)
     elif sum(caps.values()) < 2400:
         # 多名主力缺阵时适度放宽常规轮换的上限，始终保留复出与伤病限制。
         for r in active:
-            if not returning(r) and r["play_prob"] == 1:
+            if not returning(r) and not r.get("conditional_injury_limit") and r["play_prob"] == 1:
                 caps[r["pid"]] = 400
     goal = min(2400, sum(caps.values())) if len(active) >= 6 else min(2400, round(sum(target.values())))
     if sum(target.values()) > goal:
@@ -164,6 +167,41 @@ def minutes(rows, ret_factor, min_recent_weight=0.55, vegas_blowout_penalty=0.0)
             tags[pid].insert(0, ("轮换增时" if delta > 0 else "轮换压缩") + f"{delta:+.1f}分")
         result[pid] = (m, tags[pid])
     return result
+
+
+@dataclass
+class RotationScenario:
+    """复用第一阶段赛前球队名单与配置，只替换模拟出场状态，不重建候选池。"""
+
+    rows: list[dict]
+    returning_factor: float
+    recent_weight: float
+    blowout: float
+
+    def sample_minutes(self, rng, count: int) -> dict[str, np.ndarray]:
+        rows = sorted(self.rows, key=lambda row: row["pid"])
+        doubtful = [r for r in rows if r["is_avail"] and 0 < r["play_prob"] < 1]
+        if not doubtful:
+            return {}  # 没有出勤波动时复用原分布，不需要重复分配确定的分钟。
+        sampled = rng.random((count, len(doubtful))) < [r["play_prob"] for r in doubtful]
+        patterns, inverse = np.unique(sampled, axis=0, return_inverse=True)
+        by_pattern = {r["pid"]: np.zeros(len(patterns), dtype=float) for r in rows}
+        for index, pattern in enumerate(patterns):
+            status = {r["pid"]: on for r, on in zip(doubtful, pattern)}
+            active = []
+            for row in rows:
+                pid = row["pid"]
+                if pid not in status:
+                    active.append(row)
+                elif status[pid]:
+                    active.append(dict(row, play_prob=1.0, conditional_injury_limit=row["avail"] in ("QUESTIONABLE", "DOUBTFUL")))
+                else:
+                    active.append(dict(row, is_avail=False, play_prob=0.0, avail="OUT"))
+            # 每个实抽出现的队内出勤组合只算一次；两支球队各自分配分钟，不做笛卡尔积。
+            allocation = minutes(active, self.returning_factor, self.recent_weight, self.blowout)
+            for pid, (minute_value, _) in allocation.items():
+                by_pattern[pid][index] = minute_value
+        return {pid: m[inverse] for pid, m in by_pattern.items()}
 
 
 def teammate_effect(row, roster, max_cap=0.10):

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .nba_names import get_player_cn_name
+from .nba_strategy import LineupBacktest
 from .nba_rules import (
     PlayerCandidate,
     build_game_review,
@@ -176,6 +177,8 @@ def _build_strategy_candidates(
     overrides: dict[str, dict[str, Any]],
     cfg: dict[str, Any],
     spec: StrategySpec,
+    *,
+    rotation_scenarios=None,
 ) -> list[PlayerCandidate]:
     """统一委托给 `src.nba_rules.build_strategy_candidates`，保证线上离线零分叉。"""
     return build_strategy_candidates(
@@ -189,6 +192,7 @@ def _build_strategy_candidates(
         context_scale=spec.context_scale,
         exclude_questionable=spec.exclude_questionable,
         name_resolver=get_player_cn_name,
+        rotation_scenarios=rotation_scenarios,
     )
 
 
@@ -206,12 +210,14 @@ def run_validation_backtest(
     )
     total_games = len(active_samples)
     strict_games = sum(1 for s in active_samples if int(s.get("is_strict_pregame", 0)) == 1)
+    lineup_backtest = LineupBacktest(total_games)
 
     if total_games == 0:
         return {
             "sample_count": 0,
             "strict_pregame_count": 0,
             "strategies": [],
+            "lineup_strategies": lineup_backtest.report(),
             "best_strategy_key": "",
             "games": [],
             "note": "验证集暂无样本；每天 15:00 完赛复盘（或手工点击“复盘本场”）后将自动归档入库。",
@@ -245,16 +251,30 @@ def run_validation_backtest(
         player_sq_errs: list[float] = []
         valid_games = 0
 
-        for s in active_samples:
+        for i, s in enumerate(active_samples):
             pre_players = s.get("pregame_players") or []
             box = s.get("actual_boxscore") or {}
-            if not pre_players or not box.get("players"):
+            if not pre_players:
                 continue
             cap = int(s.get("salary_cap") or 100000)
             cmult = float(s.get("captain_mult") or 1.5)
             overrides = s.get("overrides") or {}
 
-            cands = _build_strategy_candidates(pre_players, overrides, cfg, spec)
+            scenario_data = {} if spec.key == "p1_current" else None
+            cands = _build_strategy_candidates(pre_players, overrides, cfg, spec, rotation_scenarios=scenario_data)
+            if scenario_data is not None:
+                settings = cfg.get("rules") or {}
+                no_gtd = bool((cfg.get("injury_policy") or {}).get("exclude_questionable_default", False))
+                reserve = int(settings.get("salary_reserve") or 0)
+                strategies_rec = optimize_game_lineups(
+                    cands, salary_cap=cap - reserve, captain_mult=cmult, top_k=1, exclude_questionable=no_gtd,
+                )
+                lineup_backtest.add_game(
+                    i, strategies_rec, cands, cap, cmult, reserve, box.get("players"),
+                    rotation_scenarios=scenario_data,
+                )
+            if not box.get("players"):
+                continue
             # 统计所有赛前可用候选的球员级误差（包含临场 DNP 真实得 0 分，真实反映风险）
             box_players = box.get("players", {})
             for c in cands:
@@ -331,6 +351,7 @@ def run_validation_backtest(
         "sample_count": total_games,
         "strict_pregame_count": strict_games,
         "strategies": strategy_rows,
+        "lineup_strategies": lineup_backtest.report(),
         "best_strategy_key": best_key,
         "games": game_summaries,
         "note": note,

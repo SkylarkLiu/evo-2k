@@ -660,7 +660,7 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
                 return redirect(url_for("nba_daily", date=slate_date, notice="已删除该工资样本"))
             if action == "calibrate":
                 model = nba_service.calibrate_salary_from_samples(slate_date=slate_date)
-                if not model.get("applied", True) and model.get("note"):
+                if model.get("note"):
                     return redirect(url_for("nba_daily", date=slate_date, notice=model["note"]))
                 return redirect(
                     url_for(
@@ -752,31 +752,8 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
         except Exception as exc:
             return redirect(url_for("nba_daily", date=slate_date, error=str(exc)))
 
-    @app.route("/nba-review")
-    def nba_review():
-        all_history = db.list_nba_official_history(limit=500)
-        hist_dates = sorted({h["slate_date"] for h in all_history if h.get("slate_date")}, reverse=True)
-        settled_hist_dates = sorted({h["slate_date"] for h in all_history if h.get("settled") and h.get("slate_date")}, reverse=True)
-        slate_dates = db.list_nba_dates(limit=30)
-        available_dates = sorted(set(hist_dates + slate_dates + [today_bjt_str()]), reverse=True)
-        # 默认落到最近一个“已有完赛复盘或已结算记录”的日期，避免落到明日未开赛日期
-        default_date = ""
-        for cand_d in available_dates:
-            if cand_d > today_bjt_str():
-                continue
-            cand_games = db.list_nba_slate_games(cand_d)
-            if any(g.get("review") for g in cand_games):
-                default_date = cand_d
-                break
-        if not default_date:
-            default_date = settled_hist_dates[0] if settled_hist_dates else (hist_dates[0] if hist_dates else today_bjt_str())
-        slate_date = (request.args.get("date") or "").strip() or default_date
-        if slate_date not in available_dates:
-            available_dates = sorted(set([slate_date, *available_dates]), reverse=True)
-
-        games = nba_service.list_games_for_display(slate_date)
+    def official_review_rows(slate_date, history, games):
         games_by_key = {g["game_key"]: g for g in games}
-
         # 构建 中文名 -> ESPN player_id/team_cn/salary 映射，用于给官方实盘复盘卡片配真实头像
         player_lookup: dict[str, dict[str, Any]] = {}
         for g in games:
@@ -814,16 +791,59 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
         except Exception:
             pass
 
-        day_official_history = [
-            {
-                **h,
-                "hupu": build_match_review_hupu_summary(
-                    h, player_lookup=player_lookup, game=games_by_key.get(h.get("game_key", ""))
+        comparisons = db.comparison_groups(slate_date)
+        rows = []
+        for h in history:
+            if h.get("slate_date") != slate_date:
+                continue
+            key = h["game_key"]
+            game = dict(games_by_key.get(key) or {})
+            official = (comparisons.get((slate_date, key)) or {}).get("官方实盘") or {}
+            if official.get("verified"):
+                game["official_review_ids"] = {s["slot"]: s for s in official["slots"]}
+            frozen = db.pregame(slate_date, key)
+            if frozen and str(frozen["snapshot"].get("event")) == str(game.get("espn_event_id")):
+                game["official_pregame"] = frozen["snapshot"].get("rec")
+            rows.append({
+                **h, "hupu": build_match_review_hupu_summary(
+                    h, player_lookup=player_lookup, game=game,
+                    boxscore=db.get_nba_review_boxscore(slate_date, key),
                 ),
-            }
-            for h in all_history
-            if h.get("slate_date") == slate_date
-        ]
+            })
+        return rows
+
+    @app.route("/api/nba/official/review")
+    def api_nba_official_review():
+        slate_date = (request.args.get("date") or "").strip() or today_bjt_str()
+        games = nba_service.list_games_for_display(slate_date)
+        rows = official_review_rows(slate_date, db.list_nba_official_history(limit=500), games)
+        return jsonify({"slate_date": slate_date, "entries": rows})
+
+    @app.route("/nba-review")
+    def nba_review():
+        all_history = db.list_nba_official_history(limit=500)
+        hist_dates = sorted({h["slate_date"] for h in all_history if h.get("slate_date")}, reverse=True)
+        settled_hist_dates = sorted({h["slate_date"] for h in all_history if h.get("settled") and h.get("slate_date")}, reverse=True)
+        slate_dates = db.list_nba_dates(limit=30)
+        available_dates = sorted(set(hist_dates + slate_dates + [today_bjt_str()]), reverse=True)
+        # 默认落到最近一个“已有完赛复盘或已结算记录”的日期，避免落到明日未开赛日期
+        default_date = ""
+        for cand_d in available_dates:
+            if cand_d > today_bjt_str():
+                continue
+            cand_games = db.list_nba_slate_games(cand_d)
+            if any(g.get("review") for g in cand_games):
+                default_date = cand_d
+                break
+        if not default_date:
+            default_date = settled_hist_dates[0] if settled_hist_dates else (hist_dates[0] if hist_dates else today_bjt_str())
+        slate_date = (request.args.get("date") or "").strip() or default_date
+        if slate_date not in available_dates:
+            available_dates = sorted(set([slate_date, *available_dates]), reverse=True)
+
+        games = nba_service.list_games_for_display(slate_date)
+        games_by_key = {g["game_key"]: g for g in games}
+        day_official_history = official_review_rows(slate_date, all_history, games)
         day_entries = [{**entry, "review": games_by_key.get(entry.get("game_key"), {}).get("review")}
                        for entry in day_official_history]
         official_keys = {entry.get("game_key") for entry in day_entries}

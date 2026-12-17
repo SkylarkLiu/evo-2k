@@ -48,7 +48,8 @@ class RotationTests(unittest.TestCase):
         active = build_strategy_candidates(raw, overrides={"0": {"override_status": "active"}})[0]
         self.assertLess(q.projected_minutes, active.projected_minutes)
         self.assertLessEqual(active.projected_minutes, 24.2)
-        self.assertAlmostEqual(q.expected_power / active.expected_power, 0.78, places=2)
+        self.assertEqual(q.play_probability, 0.484)  # 新分层：普通角色球员中性 GTD 为 .78 × .62。
+        self.assertAlmostEqual(q.expected_power / active.expected_power, q.play_probability, places=2)
         self.assertFalse(build_strategy_candidates(raw, exclude_questionable=True)[0].is_available)
         raw[0]["starter"] = True
         self.assertEqual(build_strategy_candidates(raw)[0].play_probability, 1)
@@ -212,9 +213,10 @@ class TestDecisionModel(unittest.TestCase):
             self.assertEqual(db.injury_samples(day), [])
             samples = db.injury_samples("2026-12-11")
             self.assertEqual(len(samples), 1)
-            bucket = calibration(samples)["0.78"]
+            raw = next(p["unadjusted_probability"] for p in self.rec["available_players"] if p["player_id"] == "0")
+            bucket = calibration(samples)[str(raw)]
             self.assertFalse(bucket["ready"])
-            self.assertAlmostEqual(bucket["brier"], 0.78**2)
+            self.assertAlmostEqual(bucket["brier"], raw**2)
             for row in attribution(snap, box):
                 self.assertAlmostEqual(
                     row["actual"] - row["expected"], row["attendance"] + row["minutes"] + row["efficiency"]
@@ -226,15 +228,14 @@ class TestDecisionModel(unittest.TestCase):
 
         snap = {"rec": self.rec}
         box = dict(completed=True, players={"0": dict(played=False)})
+        raw = next(p["unadjusted_probability"] for p in self.rec["available_players"] if p["player_id"] == "0")
         one_day = calibration([(0, snap, box)] * 60)
-        self.assertFalse(one_day["0.78"]["ready"])
+        self.assertFalse(one_day[str(raw)]["ready"])
         learned = calibration([(i, snap, box) for i in range(30)])
-        self.assertAlmostEqual(learned["0.78"]["probability"], 0.68)
+        self.assertAlmostEqual(learned[str(raw)]["probability"], raw - 0.1)
         self.raw[0]["injury_calibration"] = learned
-        self.assertEqual(build_strategy_candidates(self.raw)[0].play_probability, 0.68)
-        self.assertEqual(
-            build_strategy_candidates(self.raw, history_proxy_mode=True)[0].play_probability, 0.78
-        )
+        self.assertAlmostEqual(build_strategy_candidates(self.raw)[0].play_probability, raw - 0.1)
+        self.assertEqual(build_strategy_candidates(self.raw, history_proxy_mode=True)[0].play_probability, raw)
 
     def test_only_successful_real_submission_saves_primary(self):
         from src.nba_official_client import OfficialApiError

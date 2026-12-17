@@ -343,7 +343,10 @@ async function renderHupuCardBlob(data, scale = 2, mime = "image/png", runtime) 
   var capNameW = ctx.measureText(capName).width;
   ctx.font = '500 13px ' + FONT;
   ctx.fillStyle = 'rgba(203,213,225,0.78)';
-  ctx.fillText('  ' + (data.captain_slot || '') + ' · ×1.5 加成 +' + (data.captain_bonus || '0'), cx0 + capLabelW + capNameW, row1Y);
+  var captainBonus = data.captain_bonus == null ? '' : String(data.captain_bonus);
+  var captainLine = '  ' + (data.captain_slot || '') + ' · ×1.5';
+  if (captainBonus) captainLine += ' 加成 ' + (/^[+-]/.test(captainBonus) ? '' : '+') + captainBonus;
+  if (capName) ctx.fillText(captainLine, cx0 + capLabelW + capNameW, row1Y);
 
   // 左下行：备选队长 + 策略备注 + GTD 风险提示条
   var subX = mx, row2Y = yMeta + 70;

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,32 @@ _CN_PUNCT_RE = re.compile(r"[\s·•\.\-—_'’]+")
 def normalize_cn_name(name: str) -> str:
     return _CN_PUNCT_RE.sub("", (name or "").strip()).lower()
 
+
+
+def _score_number(value: Any) -> float | None:
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return None
+    return score if math.isfinite(score) else None
+
+
+def official_history_scores(entry: dict[str, Any]) -> tuple[bool, float | None, list[float | None]]:
+    """官方档位结算与战力是不同状态；赛前全零占位不是实得。"""
+    data = entry.get("mydata") or {}
+    settled = str(entry.get("iDataStatus") or "").strip() in ("4", "5")
+    total = _score_number(data.get("fSumScore"))
+    king = str(data.get("iKingPlayer") or "")
+    slots = [
+        _score_number(data.get(
+            "iKingPlayerScore" if king and str(data.get(f"player{idx}") or "") == king else f"iPos{idx}PlayerScore"
+        ))
+        for idx in range(1, 6)
+    ]
+    if not settled and not any(x for x in [total, *slots] if x is not None):
+        return False, None, [None] * 5
+    # 若仅球员战力已发布，仍保留缺失的总战力供展示层计算。
+    return settled, (None if not settled and total == 0 and any(slots) else total), slots
 
 def normalize_official_position(pos: str) -> str:
     """将官方位置标记（G / F / C / G-F / F-G / F-C / C-F）规范化为 evo-2k 位置码。"""
@@ -401,8 +428,7 @@ def verify_official_snapshot(db: Storage, snapshot: dict[str, Any]) -> dict[str,
         mydata = hist_entry.get("mydata") or {}
         if not mydata:
             continue
-        off_total = float(mydata.get("fSumScore") or 0.0)
-        settled = str(hist_entry.get("iDataStatus") or "") in ("4", "5") or off_total > 0
+        settled, off_total, _ = official_history_scores(hist_entry)
         off_point = int(float(mydata.get("iPoint") or 0))
         tier_raw = str(mydata.get("iShortlistedTier") or "0")
         tier = OFFICIAL_CN_TO_TIER.get(tier_raw, "NONE")
@@ -590,9 +616,9 @@ def apply_official_snapshot(
             if not slate_date or not game_key or not mydata:
                 continue
 
-            # 3a. 回填实盘收益账本（已结算场次：iDataStatus in ("4","5") 或已有结算战力）
-            off_total = float(mydata.get("fSumScore") or 0.0)
-            if str(hist_entry.get("iDataStatus") or "") in ("4", "5") or off_total > 0:
+            # 3a. 战力可先于档位发布，只有官方确认已结算才入收益账本。
+            settled, _, _ = official_history_scores(hist_entry)
+            if settled:
                 off_point = int(float(mydata.get("iPoint") or 0))
                 payout_w = round(off_point / 10000.0, 4)
                 cost_w = 5.0
@@ -698,7 +724,7 @@ def aggregate_profit_by_period(
             t = str(r.get("tier") or "NONE").upper()
             tiers[t] = tiers.get(t, 0) + 1
             sc = r.get("official_score")
-            if sc is not None and float(sc) > 0:
+            if sc is not None:
                 scores.append(float(sc))
         itm = tiers["T1"] + tiers["T2"] + tiers["T3"] + tiers["T4"]
         profit_cnt = tiers["T1"] + tiers["T2"] + tiers["T3"]
@@ -784,10 +810,84 @@ def _split_matchup_teams(matchup_cn: str) -> tuple[str, str]:
     return raw, ""
 
 
+
+def _match_review_slot_scores(entry, game, boxscore):
+    """按同场已确认球员匹配：官方战力 > NBA 实际数据 > 赛前估算；不猜未知球员。"""
+    game = game or {}
+    slots = entry.get("slots") or []
+    recommendation = game.get("official_pregame") or game.get("recommendation") or {}
+    pool = [p for key in ("available_players", "excluded_players") for p in recommendation.get(key) or []]
+    box = boxscore if boxscore and boxscore.get("completed") else {}
+    review = game.get("review") or {}
+    board = (review.get("player_board") or []) if review.get("completed") else []
+    predicted = {str(p["player_id"]): p for p in pool if p.get("player_id")}
+    ids_by_name: dict[str, set[str]] = {}
+    for p in [*pool, *(game.get("raw_players") or []), *board, *(box.get("players") or {}).values()]:
+        pid = str(p.get("player_id") or "")
+        name = str(p.get("name") or "")
+        for alias in (p.get("name_cn"), name, get_player_cn_name(name) if name else ""):
+            if alias and pid:
+                ids_by_name.setdefault(normalize_cn_name(str(alias)), set()).add(pid)
+    for pid, p in (box.get("players") or {}).items():
+        for name in (p.get("name_cn"), p.get("name"), get_player_cn_name(p.get("name") or "")):
+            if name:
+                ids_by_name.setdefault(normalize_cn_name(str(name)), set()).add(str(pid))
+    board_by_id = {str(p["player_id"]): p for p in board if p.get("player_id")}
+    official_ids = game.get("official_review_ids") or {}
+    scores = []
+    for s in slots:
+        mult = 1.5 if s.get("is_captain") else 1.0
+        raw = _score_number(s.get("score"))
+        # 旧库没有 presence 标记，旧零可能只是默认值，交给可核查的盒分回退。
+        if s.get("score_known") is True or (s.get("score_known") is None and raw not in (None, 0)):
+            if raw is not None:
+                scores.append((raw, "official"))
+                continue
+        identity = normalize_cn_name(str(s.get("name_cn") or ""))
+        choices = ids_by_name.get(identity, set())
+        confirmed = official_ids.get(s.get("slot")) or {}
+        pid = str(s.get("player_id") or (confirmed.get("player_id")
+                  if identity and identity == normalize_cn_name(confirmed.get("name_cn") or "") else "") or "")
+        if not pid and len(choices) == 1:
+            pid = next(iter(choices))
+        player_box = (box.get("players") or {}).get(pid) or {}
+        player_board = board_by_id.get(pid) or {}
+        actual = _score_number(player_box.get("actual_power"))
+        if actual is None and player_box.get("played") is False:
+            actual = 0.0
+        if actual is None:
+            actual = _score_number(player_board.get("actual_power"))
+            if actual is None and player_board.get("status") == "未出场":
+                actual = 0.0
+        if actual is not None:
+            scores.append((round(actual * mult, 2), "boxscore"))
+            continue
+        candidate = predicted.get(pid) or {}
+        forecast = _score_number(candidate.get("expected_power"))
+        if forecast is not None and (candidate.get("is_available", True) or candidate.get("availability") in ("OUT", "DOUBTFUL")):
+            scores.append((round(forecast * mult, 2), "estimated"))
+        else:
+            scores.append((None, "unknown"))
+    return scores
+
+
+_POWER_LABELS = {
+    "official": "官方实盘战力",
+    "boxscore": "实际战力（按 NBA 赛后数据计算）",
+    "estimated": "阵容战力（含赛前估算）",
+    "unknown": "阵容战力（暂无完整数据）",
+}
+_SLOT_POWER_LABELS = {
+    "official": "官方实得", "boxscore": "实际战力（按 NBA 数据计算）",
+    "estimated": "赛前估算", "unknown": "战力未知",
+}
+
+
 def build_match_review_hupu_summary(
     entry: dict[str, Any],
     player_lookup: dict[str, dict[str, Any]] | None = None,
     game: dict[str, Any] | None = None,
+    boxscore: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """为单场官方实盘复盘生成一句话总结、虎扑发帖文案及与预测同款的 5 头像复盘卡片数据。"""
     slate_date = str(entry.get("slate_date") or "")
@@ -797,23 +897,35 @@ def build_match_review_hupu_summary(
         away_cn = str(game.get("away_cn") or away_cn)
         home_cn = str(game.get("home_cn") or home_cn)
     settled = bool(entry.get("settled"))
-    score = float(entry.get("official_score") or 0.0)
+    score = _score_number(entry.get("official_score"))
     tier = str(entry.get("tier") or "NONE").upper()
     payout = float(entry.get("payout_w") or 0.0)
     net = float(entry.get("net_profit_w") or (payout - float(entry.get("cost_w") or 5.0)))
     rank_num = entry.get("official_rank")
-    slots = entry.get("slots") or []
+    slots = [dict(s, display_score=sc, score_source=source)
+             for s, (sc, source) in zip(entry.get("slots") or [], _match_review_slot_scores(entry, game, boxscore))]
+    score_source = "official" if score is not None else "unknown"
+    if score is None and len(slots) == 5 and len({s.get("slot") for s in slots}) == 5 and sum(
+        bool(s.get("is_captain")) for s in slots
+    ) == 1 and all(s["display_score"] is not None for s in slots):
+        score = round(sum(s["display_score"] for s in slots), 2)
+        sources = {s["score_source"] for s in slots}
+        score_source = next(src for src in ("estimated", "boxscore", "official") if src in sources)
+    score_text = f"{score:.2f}" if score is not None else "—"
     lookup = player_lookup or {}
+
+    def scored(s):
+        return s["display_score"] if s else None
 
     cap = next((s for s in slots if s.get("is_captain")), None)
     cap_name = str(cap.get("name_cn") or "") if cap else ""
-    cap_score = float(cap.get("score") or 0.0) if cap else 0.0
+    cap_score = scored(cap)
     cap_slot = str(cap.get("slot") or "") if cap else ""
-    cap_bonus = round(cap_score / 3.0, 2) if cap_score > 0 else 0.0
+    cap_bonus = round(cap_score / 3.0, 2) if cap_score is not None else None
 
-    non_cap = [s for s in slots if not s.get("is_captain")]
-    best_other = max(non_cap, key=lambda x: float(x.get("score") or 0.0), default=None)
-    worst_slot = min(slots, key=lambda x: float(x.get("score") or 0.0), default=None)
+    actual_slots = [s for s in slots if s["score_source"] in ("official", "boxscore")]
+    best_other = max((s for s in actual_slots if not s.get("is_captain")), key=scored, default=None)
+    worst_slot = min(actual_slots, key=scored, default=None)
 
     tier_lbl = tier if tier != "NONE" else "未上榜"
     if not settled:
@@ -822,30 +934,32 @@ def build_match_review_hupu_summary(
             if cap_name
             else "本场阵容已锁定，静待官方赛后结算。"
         )
+    elif score is None or score_source == "estimated":
+        one_liner = f"官方已结算，档位 {tier_lbl}（实到 {payout:.2f}W），官方实得战力未齐。"
     elif tier in ("T1", "T2", "T3"):
         helper = (
-            f"、{best_other['name_cn']}（{float(best_other.get('score') or 0):.2f}）强力支援"
-            if best_other and float(best_other.get("score") or 0) >= 25
+            f"、{best_other['name_cn']}（{scored(best_other):.2f}）强力支援"
+            if best_other and scored(best_other) >= 25
             else ""
         )
-        cap_part = f"队长{cap_name}（{cap_score:.2f}）领衔爆发{helper}，" if cap_name else ""
+        cap_part = f"队长{cap_name}（{cap_score:.2f}）领衔爆发{helper}，" if cap and cap in actual_slots else ""
         one_liner = (
             f"本场实得 {score:.2f} 分拿下 {tier_lbl}（实到 {payout:.2f}W，净赚 {net:+.2f}W），"
             f"{cap_part}稳稳吃肉。"
         )
     elif tier == "T4":
-        cap_part = f"队长{cap_name}（{cap_score:.2f}）稳住基本盘，" if cap_name else ""
+        cap_part = f"队长{cap_name}（{cap_score:.2f}）稳住基本盘，" if cap and cap in actual_slots else ""
         one_liner = (
             f"本场实得 {score:.2f} 分卡进 T4（实到 {payout:.2f}W，净收益 {net:+.2f}W），"
             f"{cap_part}成功上榜保本。"
         )
     else:
         drag_part = (
-            f"但{worst_slot['name_cn']}（{float(worst_slot.get('score') or 0):.2f}）哑火拖累总分"
+            f"但{worst_slot['name_cn']}（{scored(worst_slot):.2f}）哑火拖累总分"
             if worst_slot
             else "整体输出偏低"
         )
-        cap_part = f"虽有队长{cap_name}（{cap_score:.2f}）撑场，" if cap_name and cap_score >= 45 else ""
+        cap_part = f"虽有队长{cap_name}（{cap_score:.2f}）撑场，" if cap in actual_slots and cap_score >= 45 else ""
         one_liner = (
             f"本场实得 {score:.2f} 分遗憾未上榜（净收益 {net:+.2f}W），"
             f"{cap_part}{drag_part}。"
@@ -856,22 +970,23 @@ def build_match_review_hupu_summary(
     card_slots = []
     for s in slots:
         nm = str(s.get("name_cn") or "")
-        sc = float(s.get("score") or 0.0)
+        sc = scored(s)
+        source = s["score_source"]
         is_cap = bool(s.get("is_captain"))
-        if is_cap:
-            slot_strs.append(f"{nm}（队长×1.5·{sc:.2f}）" if settled else f"{nm}（队长×1.5）")
-        else:
-            slot_strs.append(f"{nm}({sc:.2f})" if settled else nm)
+        role = "队长×1.5" if is_cap else ""
+        value = f"{_SLOT_POWER_LABELS[source]} {sc:.2f}" if sc is not None else ""
+        detail = "·".join(x for x in (role, value) if x)
+        slot_strs.append(f"{nm}（{detail}）" if detail else nm)
         meta = lookup.get(normalize_cn_name(nm)) or {}
         espn_pid = str(meta.get("player_id") or "")
         headshot = f"/api/nba/headshot/{espn_pid}.png" if espn_pid else ""
         team_cn = str(meta.get("team_cn") or "")
         sal_val = meta.get("salary")
-        base_sc = round(sc / 1.5, 2) if is_cap else sc
+        base_sc = round(sc / 1.5, 2) if is_cap and sc is not None else sc
         tags = []
-        if settled:
+        if source in ("official", "boxscore"):
             if is_cap:
-                tags.append(f"队长 ×1.5 加成 +{sc - base_sc:.2f}")
+                tags.append(f"队长 ×1.5 加成 {sc - base_sc:+.2f}")
             if sc >= 45:
                 tags.append("高分爆发")
             elif sc <= 10:
@@ -884,12 +999,14 @@ def build_match_review_hupu_summary(
                 "pos": str(s.get("position") or s.get("slot") or ""),
                 "is_captain": is_cap,
                 "headshot": headshot,
-                "effective_power": f"{sc:.2f}",
-                "power_label": "×1.5 实得" if is_cap else "赛后实得",
-                "power_sub": f"基础分 {base_sc:.2f}" if is_cap else (f"官方位置 {s.get('position') or '-'}"),
+                "effective_power": f"{sc:.2f}" if sc is not None else "—",
+                "power_label": ("×1.5 " if is_cap else "") + _SLOT_POWER_LABELS[source],
+                "power_sub": f"基础分 {base_sc:.2f}" if is_cap and base_sc is not None else f"官方位置 {s.get('position') or '-'}",
+                "score": sc,
+                "score_source": source,
                 "right_label": "实盘工资" if sal_val else "状态",
                 "right_val": f"{int(sal_val):,}" if sal_val else (tier_lbl if settled else "待结算"),
-                "right_sub": f"排名 #{rank_num}" if rank_num else ("已结算" if settled else "未开赛"),
+                "right_sub": f"排名 #{rank_num}" if settled and rank_num else ("已结算" if settled else "待官方结算"),
                 "tags": tags,
             }
         )
@@ -900,7 +1017,9 @@ def build_match_review_hupu_summary(
         bullets.append(f"• 复盘定调：{one_liner}")
         if slots:
             cap_txt = f"队长锁定 {cap_name}（×1.5），" if cap_name else ""
-            bullets.append(f"• 阵容配置：{cap_txt}5 人均已完成官方锁定，赛后自动同步真实战力与档位结算。")
+            bullets.append(f"• 阵容配置：{cap_txt}以已锁定的官方阵容复盘，战力和档位分别更新。")
+    elif score is None or score_source == "estimated":
+        bullets.append(f"• 战绩定调：{one_liner}")
     else:
         t4_ref = entry.get("t4_cutoff_score")
         top1_ref = entry.get("top1_score")
@@ -914,33 +1033,34 @@ def build_match_review_hupu_summary(
         bullets.append(
             f"• 战绩定调：本场实盘总战力 {score:.2f}，拿下 {tier_lbl}{rank_txt}（投入 5.0W / 实到 {payout:.2f}W / 净收益 {net:+.2f}W）{bench_note}。"
         )
-        if cap:
+        if cap in actual_slots:
             cap_share = (cap_score / score * 100.0) if score > 0 else 0.0
             cap_base = round(cap_score / 1.5, 2)
             cap_verdict = "彻底扛起核心输出" if cap_score >= 60 else ("稳定托底基本盘" if cap_score >= 40 else "队长分偏低未能拉开差距")
             bullets.append(
                 f"• 队长表现：队长 {cap_name} 基础分 {cap_base:.2f}，×1.5 实得 {cap_score:.2f}（占全队 {cap_share:.1f}%），{cap_verdict}。"
             )
-        if non_cap:
-            ranked_others = sorted(non_cap, key=lambda x: float(x.get("score") or 0.0), reverse=True)
-            top_parts = [f"{p['name_cn']}（{float(p.get('score') or 0):.2f}）" for p in ranked_others[:2]]
+        ranked_others = sorted((s for s in actual_slots if not s.get("is_captain")), key=scored, reverse=True)
+        if ranked_others:
+            top_parts = [f"{p['name_cn']}（{scored(p):.2f}）" for p in ranked_others[:2]]
             bullets.append(
                 f"• 关键拼图：其余 4 人中 {'、'.join(top_parts)} 贡献最突出，是决定本场上限的核心得分点。"
             )
         if worst_slot:
-            w_sc = float(worst_slot.get("score") or 0.0)
+            w_sc = scored(worst_slot)
             w_note = "明显哑火拖累整体上限" if w_sc < 12 else ("中规中矩未掉链子" if w_sc >= 20 else "输出偏平略显遗憾")
             bullets.append(
-                f"• 短板复盘：全队最低分为 {worst_slot['name_cn']}（{w_sc:.2f}），{w_note}。"
+                f"• 短板复盘：已确认最低分为 {worst_slot['name_cn']}（{w_sc:.2f}），{w_note}。"
             )
     detailed_summary = "\n".join(bullets)
 
     lines = [f"🏀 {slate_date} {away_cn} @ {home_cn}（2KOL2 今日NBA · 官方实盘复盘）" if away_cn and home_cn else f"🏀 {slate_date} {matchup}（2KOL2 今日NBA · 官方实盘复盘）"]
     if slot_strs:
         lines.append("实盘阵容：" + "｜".join(slot_strs))
+    lines.append(f"{_POWER_LABELS[score_source]}：{score_text}")
     if settled:
         rank_part = f"｜排名 #{rank_num}" if rank_num else ""
-        lines.append(f"实盘战力：{score:.2f}｜档位：{tier_lbl}{rank_part}｜实到：{payout:.2f}W（净收益 {net:+.2f}W）")
+        lines.append(f"档位：{tier_lbl}{rank_part}｜实到：{payout:.2f}W（净收益 {net:+.2f}W）")
     else:
         lines.append("状态：待官方结算")
     lines.append("")
@@ -954,6 +1074,9 @@ def build_match_review_hupu_summary(
 
     return {
         "one_liner": one_liner,
+        "score": score,
+        "score_source": score_source,
+        "settled": settled,
         "summary_bullets": bullets,
         "detailed_summary": detailed_summary,
         "hupu_text": "\n".join(lines),
@@ -963,23 +1086,23 @@ def build_match_review_hupu_summary(
             "matchup": f"{away_cn} @ {home_cn}" if away_cn and home_cn else matchup,
             "away": away_cn,
             "home": home_cn,
-            "away_ctx": f"官方实盘提交 · 档位 {tier_lbl}" + (f" · 排名 #{rank_num}" if rank_num else ""),
-            "home_ctx": (f"T4 门槛 {float(entry['t4_cutoff_score']):.2f}" if entry.get("t4_cutoff_score") else f"实到 {payout:.2f}W · 净收益 {net:+.2f}W"),
+            "away_ctx": (f"官方实盘提交 · 档位 {tier_lbl}" + (f" · 排名 #{rank_num}" if rank_num else "")) if settled else "官方实盘提交 · 待官方结算",
+            "home_ctx": (f"T4 门槛 {float(entry['t4_cutoff_score']):.2f}" if entry.get("t4_cutoff_score") else f"实到 {payout:.2f}W · 净收益 {net:+.2f}W") if settled else "",
             "label": f"官方实盘 · {tier_lbl}" if settled else "官方实盘 · 待结算",
             "captain": cap_name,
             "captain_slot": slot_cn_map.get(cap_slot, cap_slot),
-            "captain_bonus": f"{cap_bonus:.2f}",
+            "captain_bonus": f"{cap_bonus:.2f}" if cap_bonus is not None else "",
             "ok_badge": f"实到 {payout:.2f}W · 净收益 {net:+.2f}W" if settled else "阵容已锁定",
             "has_questionable": False,
-            "power_label": "官方实盘战力",
-            "total_power": f"{score:.2f}",
-            "cap_label": "实盘净收益",
-            "cap_val": f"{net:+.2f}W",
-            "cap_sub": f"实到 {payout:.2f}W · 成本 5.0W",
+            "power_label": _POWER_LABELS[score_source],
+            "total_power": score_text,
+            "cap_label": "实盘净收益" if settled else "官方档位",
+            "cap_val": f"{net:+.2f}W" if settled else "待结算",
+            "cap_sub": f"实到 {payout:.2f}W · 成本 5.0W" if settled else "",
             "reason_title": "复盘总结",
             "reason_en": "POST-GAME REVIEW",
             "reason": detailed_summary,
-            "footer_sub": "今日NBA 赛后实盘复盘 · 官方结算数据",
+            "footer_sub": "今日NBA 实盘复盘 · " + ("官方已结算" if settled else "待官方结算"),
             "footer_right": f"比赛日 {slate_date} · 复盘仅供参考",
             "slots": card_slots,
         },
