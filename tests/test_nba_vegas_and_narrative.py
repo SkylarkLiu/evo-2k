@@ -666,8 +666,8 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
         )
         self.assertTrue(ok_ret)
         self.assertAlmostEqual(p_ret, 0.78)
-        # 3. 普通非超巨 GTD（无完整训练信号）-> 全赛季 225 场回测验证直接排除收益最高
-        code_m, ok_role_mild, reason_m, p_role_mild = evaluate_availability(
+        # 3. 普通非超巨 GTD（无完整训练信号）-> 模拟层保留 is_available=True 并按分层概率折减，不误把队友时间拉高
+        code_m, ok_role_mild, _, p_role_mild = evaluate_availability(
             "Day-To-Day", "Shannon (wrist) is questionable.", 10, 5, 24.0,
             l10_avg_power=23.9, injury_type="Wrist",
         )
@@ -675,9 +675,10 @@ class OfficialAuthAndAutoBuyTicketTests(unittest.TestCase):
             "Day-To-Day", "Beringer (knee) is questionable.", 10, 5, 22.0,
             l10_avg_power=18.9, injury_type="Knee", injury_detail="Sprain",
         )
-        self.assertEqual((code_m, ok_role_mild, p_role_mild), ("QUESTIONABLE", False, 0.0))
-        self.assertEqual((code_h, ok_role_high, p_role_high), ("QUESTIONABLE", False, 0.0))
-        self.assertIn("非核心球员出战成疑", reason_m)
+        self.assertEqual((code_m, ok_role_mild), ("QUESTIONABLE", True))
+        self.assertEqual((code_h, ok_role_high), ("QUESTIONABLE", True))
+        self.assertAlmostEqual(p_role_mild, 0.588)
+        self.assertAlmostEqual(p_role_high, 0.358)
         # 4. 超巨缺席训练 -> 进一步折减
         _, ok_star_miss, _, p_star_miss = evaluate_availability(
             "Day-To-Day", "Jokic (illness) is questionable.", 10, 5, 35.0,

@@ -832,10 +832,8 @@ def evaluate_availability(
         else:
             base_prob = float(pol.get("questionable_risk_factor", 0.78))
 
-        # 分层校准（基于 2026-27 全赛季 225 场零泄露回测 + 官方 11:00 AM ET 伤病报告）：
-        # - 超巨/核心 (L10 >= 30) 不可替代且上场即满状态(时间兑现 100.3%) -> 保留按档位概率博弈；
-        # - 明确完整训练/获准复出 (full practice / ready to return) -> 保留并提权至 0.78 吃复出低薪红利；
-        # - 其余非核心角色球员 GTD (0 < L10 < 30) 同价位完全可替代，直接排除全赛季均分最高 (+0.94 分/GTD场，P>0=91.6%)。
+        # 分层校准（预测/模拟层只输出真实出场概率，绝不把非核心 GTD 强行置 0 导致 240 分钟/蒙特卡洛高估替补队友；
+        # 若需在综合推荐版中过滤非核心 GTD，统一交由选人优化层 optimize_game_lineups(..., exclude_non_star_gtd=True) 处理）：
         comment_blob = f"{lower_comment} {(injury_long_comment or '').strip().lower()}"
         full_practice_return = (
             "full practice" in comment_blob
@@ -854,12 +852,10 @@ def evaluate_availability(
         if full_practice_return and not missed_practice:
             prob = max(base_prob, 0.70 if is_b2b else 0.78)
         elif l10_avg_power > 0 and l10_avg_power < 30.0:
-            return (
-                "QUESTIONABLE",
-                False,
-                f"非核心球员出战成疑已排除 ({raw_status or 'Questionable'}，L10={l10_avg_power:.1f}<30)",
-                0.0,
-            )
+            role_scale = 0.70 if tier == "mild" else (0.65 if tier == "high_risk" else 0.62)
+            prob = round(base_prob * role_scale, 3)
+            if missed_practice:
+                prob = round(max(0.20, prob * 0.80), 3)
         else:
             prob = round(max(0.25, base_prob * 0.80), 3) if missed_practice else base_prob
         return "QUESTIONABLE", True, "", prob
@@ -2176,11 +2172,13 @@ def optimize_game_lineups(
     exclude_questionable: bool = False,
     team_context: dict[str, dict[str, Any]] | None = None,
     max_questionable: int | None = 1,
+    exclude_non_star_gtd: bool = False,
 ) -> dict[str, Any]:
     """为单场 NBA 比赛生成最优 Top-K 阵容 + 稳健零伤病风险阵容 + 排除名单。
 
     综合首选原则上最多包含 `max_questionable`（默认 1）名出战成疑（GTD）球员；
-    若极端伤病场次下无法凑出合法 5 人阵容，则自动放开上限兜底。
+    `exclude_non_star_gtd=True` 时仅在选人层过滤普通非核心 GTD（L10<30 且无高概率复出信号），
+    不影响模拟层 240 分钟分配与蒙特卡洛概率；若极端伤病场次下无可行解则自动放开兜底。
     """
     excluded = [p for p in candidates if not p.is_available]
     active_pool = [p for p in candidates if p.is_available]
@@ -2190,14 +2188,34 @@ def optimize_game_lineups(
         active_pool = [p for p in active_pool if p.availability != "QUESTIONABLE"]
         excluded = excluded + q_excluded
 
+    primary_pool = active_pool
+    if exclude_non_star_gtd and not exclude_questionable:
+        primary_pool = [
+            p
+            for p in active_pool
+            if not (
+                p.availability == "QUESTIONABLE"
+                and 0 < float(p.l10_avg_power or 0.0) < 30.0
+                and float(p.play_probability or 0.0) < 0.75
+            )
+        ]
+
     eff_max_q = 0 if exclude_questionable else max_questionable
     raw_top = _solve_exact_top_k(
-        active_pool,
+        primary_pool,
         salary_cap=salary_cap,
         captain_mult=captain_mult,
         top_k=top_k,
         max_questionable=eff_max_q,
     )
+    if not raw_top and primary_pool is not active_pool:
+        raw_top = _solve_exact_top_k(
+            active_pool,
+            salary_cap=salary_cap,
+            captain_mult=captain_mult,
+            top_k=top_k,
+            max_questionable=eff_max_q,
+        )
     if not raw_top and eff_max_q is not None and not exclude_questionable:
         # 原则上最多 1 名成疑；仅在严格无可行解时兜底放开
         raw_top = _solve_exact_top_k(
