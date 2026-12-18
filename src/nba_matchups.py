@@ -23,21 +23,48 @@ def _players(event):
         return {}
 
 
-def add_matchups(raw, excluded_event):
+def add_matchups(raw, excluded_event, *, history=None):
     windows = {
-        p["team"]: [e for e in p.get("team_last10_ids", []) if str(e) != str(excluded_event)][:3] for p in raw
+        p["team"]: [e for e in p.get("team_last10_ids", []) if str(e) != str(excluded_event)][:10] for p in raw
     }
     events = sorted({e for ids in windows.values() for e in ids})
     if len(windows) != 2 or not events:
         return
+    # Keep the existing three-game matchup calculation. Older completed boxes
+    # supply the two five-game windows, including games the player missed.
+    recent = {e for ids in windows.values() for e in ids[:3]}
+    cached = history([str(e) for e in events if e not in recent]) if history else {}
+    boxes = {e: {str(r["player_id"]): r for r in cached[str(e)]}
+             for e in events if e not in recent and cached.get(str(e))}
+    missing = [e for e in events if e not in boxes]
     with ThreadPoolExecutor(max_workers=6) as pool:
-        boxes = dict(zip(events, pool.map(_players, events)))
+        boxes.update(zip(missing, pool.map(_players, missing)))
+    for player in raw:
+        player.pop("role_history", None)
+        team = player["team"]
+        ids = windows[team]
+        if len(ids) != 10 or len(set(ids)) != 10:
+            continue
+        rows = []
+        for event in ids:
+            box = boxes[event]
+            if sum(bool(r.get("played")) and r["team"] == team for r in box.values()) < 5:
+                break
+            row = box.get(str(player["player_id"]))
+            if not row or not row.get("played") or row["team"] != team:
+                rows.append(None)
+            else:
+                rows.append(dict(minutes=row.get("minutes", row.get("min")),
+                                 **{k: row[k] for k in ("starter", "actual_power", "ast", "fga",
+                                                       "fta", "tov", "reb", "stl", "blk")}))
+        if len(rows) == 10:
+            player["role_history"] = rows
     # 以双方相同位置的对手为参照，先按分钟标准化，再向中性值收缩。
     for role in "GFC":
         samples = {}
         for team, ids in windows.items():
             groups = []
-            for event in ids:
+            for event in ids[:3]:
                 rows = list(boxes[event].values())
                 if not any(p["team"] == team for p in rows):
                     continue

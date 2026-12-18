@@ -34,6 +34,7 @@ from .nba_data import (
 from .nba_names import get_player_cn_name
 from .nba_narrative import build_postgame_brief, build_pregame_brief
 from .nba_matchups import add_matchups
+from .nba_residual import calibrate
 from .nba_comparison import compare
 from .nba_metrics import performance_rows
 from .nba_diagnostics import analyze, attribution, calibration
@@ -475,8 +476,7 @@ class NbaDailyService:
         reserve = int(rules.get("salary_reserve", 0))
         eff_ops = resolve_effective_operators(conf)
         punt_lam = float(eff_ops.get("punt_risk_lambda", 0.0))
-        result = optimize_game_lineups(
-            candidates,
+        options = dict(
             salary_cap=cap - reserve,
             captain_mult=float(rules.get("captain_multiplier", 1.5)),
             top_k=3,
@@ -484,13 +484,22 @@ class NbaDailyService:
             team_context=team_ctx,
             punt_risk_lambda=punt_lam,
         )
+        legacy = optimize_game_lineups(candidates, **options)
+        candidates = calibrate(candidates, raw_players)
+        result = optimize_game_lineups(candidates, **options)
+        if legacy["lineups"] and result["lineups"]:
+            original = dict(legacy["lineups"][0], label="1217策略", rank=2,
+                            strategy_note="原版预测 · 独立求解",
+                            summary_reason="1217策略（原版预测，不含学习校正）：\n"
+                                           + str(legacy["lineups"][0].get("summary_reason") or ""))
+            result["lineups"][1:2] = [original]
         result["overrides"] = overrides
         eligible = {p["player_id"] for p in result["available_players"]}
         strategy_lineups(result, [p for p in candidates if p.player_id in eligible], cap,
                          rules.get("captain_multiplier", 1.5), reserve, team_ctx,
                          rotation_scenarios=rotation_scenarios)
         result["pregame_news"] = news
-        result["model_version"] = 5
+        result["model_version"] = 6
         result["model_config"] = {k:conf.get(k,{}) for k in ("rules","injury_policy","operators","salary_model")}
         result["injury_calibration"] = next((p["injury_calibration"] for p in raw_players if p.get("injury_calibration")), {})
         result["minutes"] = {team:round(sum(p.projected_minutes for p in candidates if p.team==team),1)
@@ -504,8 +513,7 @@ class NbaDailyService:
                 local = {**overrides,uncertain.player_id:{
                     **overrides.get(uncertain.player_id,{}),"override_status":status}}
                 pool = self.build_candidates_from_raw(raw_players,cfg=conf,overrides=local)
-                solved = optimize_game_lineups(pool,salary_cap=cap-reserve,
-                    captain_mult=rules["captain_multiplier"],top_k=1,team_context=team_ctx)
+                solved = optimize_game_lineups(calibrate(pool, raw_players), **{**options, "top_k": 1})
                 scenarios[status] = solved["lineups"][0] if solved["lineups"] else None
             result["scenarios"].append(dict(name=uncertain.name_cn,conflict=uncertain.injury_conflict,
                 comment=uncertain.injury_comment,**scenarios))
@@ -582,7 +590,8 @@ class NbaDailyService:
                 g.get("event_id") == ids[0] for p in roster for g in p.get("l10_log", [])
             ):
                 raise ValueError(f"{team} 最近完赛数据尚未同步，保留上一版")
-        add_matchups(raw_players, game.get("espn_event_id"))
+        add_matchups(raw_players, game.get("espn_event_id"),
+                     history=getattr(self.db, "load_all_nba_hist_player_stats", None))
         if game["game_state"] == "pre" and (not tip or datetime.now(BJT)<tip):
             buckets = calibration(self.db.injury_samples(slate_date))
             if buckets:

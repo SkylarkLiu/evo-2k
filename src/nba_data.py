@@ -992,6 +992,7 @@ def fetch_game_raw_players(
                     "captured_at": captured_at_str,
                     "cutoff_bjt": cutoff_str,
                     "team_last10_ids": list(ev_ids),
+                    "team_reported": any(str(r.get("team_id")) == tid for r in by_id.values()),
                 }
             )
 

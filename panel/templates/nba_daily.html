@@ -657,7 +657,7 @@
           {% if rec.changes %}<strong>{{ rec.changes|join(' · ') }}</strong>{% endif %}
           {% if rec.starters is defined %}<span>首发信息 · {{ rec.starters|join('、') or '数据源暂未公布' }}</span>{% endif %}
         </div>
-        {% if rec.strategies %}<p class="muted nba-explain">两阶段解耦预测：第一阶段按 240 分钟守恒与盘口打花缩时预测出场时间，第二阶段按分项收缩计算效率均值（推荐版）与右尾上行爆发分布计算 P90 上限（冲榜版）。一键分享仅含推荐版与冲榜版。</p>{% endif %}
+        {% if rec.strategies %}<p class="muted nba-explain">{% if rec.model_version == 6 %}综合最优按近期职责和效率校正战力，评估底薪球员出勤后重解阵容；1217策略沿用原版预测和筛选规则。两者战力口径不同，数值不可直接比较。{% endif %}冲榜版按模拟战力上限 P90 选人。一键分享仅含推荐版与冲榜版。</p>{% endif %}
         {% endif %}
         {% if not rev and g.locked and g.original_lineup %}
         <details class="drawer"><summary>查看已冻结的原始首选 · {{ g.frozen_at }}</summary>{{ render_lineup(g.original_lineup, {}, false, g) }}</details>

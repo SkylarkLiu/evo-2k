@@ -129,6 +129,10 @@ def strip_target_game_from_pregame_players(
 
     for rp in raw_players:
         p = copy.deepcopy(rp)
+        if ev_id and ev_id in {str(e) for e in p.get("team_last10_ids", [])}:
+            p.pop("role_history", None)
+            p["team_last10_ids"] = [e for e in p["team_last10_ids"] if str(e) != ev_id]
+            leaked_any = True
         full_log = list(p.get("prior_log_14") or p.get("l10_log") or [])
         if full_log:
             has_any_log = True
