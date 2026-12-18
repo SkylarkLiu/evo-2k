@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from urllib.parse import urlparse
-from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, send_from_directory, url_for
 
 from . import __version__
 from .nba_data import BJT, today_bjt_str
@@ -40,7 +40,7 @@ from .nba_rules import DEFAULT_SALARY_MODEL, REWARD_TIERS, SLOT_CN_LABEL
 from .nba_scheduler import DailyNbaScheduler
 from .nba_service import NbaDailyService
 from .nba_comparison import summary as comparison_summary
-from .paths import PANEL_DIR, get_data_dir, load_json_config, load_nba_daily_config, load_settings, save_nba_daily_config, save_settings
+from .paths import BACKTEST_DIR, PANEL_DIR, get_data_dir, load_json_config, load_nba_daily_config, load_settings, save_nba_daily_config, save_settings
 from .share_card import render_match_share_svg
 from .storage import Storage
 
@@ -893,6 +893,25 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
             notice=(request.args.get("notice") or "").strip(),
             error=(request.args.get("error") or "").strip(),
         )
+
+    @app.route("/nba-backtest")
+    @app.route("/nba-backtest/")
+    @app.route("/nba-backtest/<path:filename>")
+    def nba_backtest(filename: str = "index.html"):
+        """回测工作台：直接托管 backtest/ 下的静态页面与数据包。"""
+        if not (BACKTEST_DIR / filename).is_file():
+            return ("Not Found", 404)
+        return send_from_directory(str(BACKTEST_DIR), filename)
+
+    @app.route("/study_roll/README.md")
+    @app.route("/study_reopt/README.md")
+    def study_readme():
+        """回测工作台里「打开研究报告」指向的专题说明。"""
+        study = request.path.strip("/").split("/")[0]
+        target = BACKTEST_DIR.parent / study / "README.md"
+        if not target.is_file():
+            return ("Not Found", 404)
+        return Response(target.read_text(encoding="utf-8"), mimetype="text/plain")
 
     @app.route("/nba-profit/sync-history", methods=["POST"])
     def nba_profit_sync_history():

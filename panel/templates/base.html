@@ -47,6 +47,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c0-1.1-1.1-2-2.5-2s-2.5.9-2.5 2 1.1 2 2.5 2 2.5.9 2.5 2-1.1 2-2.5 2-2.5-.9-2.5-2M12 5.5v2M12 16.5v2"/></svg>
           <span class="nav-text"><span class="nav-en">Profit Review</span><span class="nav-cn">收益复盘</span></span>
         </a>
+        <a href="{{ url_for('nba_backtest') }}" class="{{ 'active' if active == 'nba_backtest' else '' }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><rect x="7" y="11" width="3" height="5" rx=".6"/><rect x="12" y="7" width="3" height="9" rx=".6"/><rect x="17" y="13" width="3" height="3" rx=".6"/></svg>
+          <span class="nav-text"><span class="nav-en">Backtest Lab</span><span class="nav-cn">回测工作台</span></span>
+        </a>
         <a href="{{ url_for('nba_operators') }}" class="{{ 'active' if active == 'nba_operators' else '' }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>
           <span class="nav-text"><span class="nav-en">Operators</span><span class="nav-cn">NBA算子设置</span></span>

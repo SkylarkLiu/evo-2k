@@ -11,6 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT_DIR / "config"
 TEMPLATE_DIR = CONFIG_DIR / "templates"
 PANEL_DIR = ROOT_DIR / "panel"
+BACKTEST_DIR = ROOT_DIR / "backtest"
 
 
 def get_data_dir() -> Path:
