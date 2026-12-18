@@ -1,0 +1,32 @@
+{
+  "2026": {
+    "total_hist_games": 1230,
+    "warmup_games": 160,
+    "eval_games": 1070,
+    "date_start": "2025-10-21",
+    "date_end": "2026-04-12",
+    "eval_date_start": "2025-11-09",
+    "eval_date_end": "2026-04-12",
+    "passed": true,
+    "violations": 0,
+    "checked_games": 1070,
+    "checked_player_records": 33754,
+    "injury_rows": 10798,
+    "rows_at_10": 0
+  },
+  "2027": {
+    "total_hist_games": 396,
+    "warmup_games": 161,
+    "eval_games": 235,
+    "date_start": "2026-10-20",
+    "date_end": "2026-12-16",
+    "eval_date_start": "2026-11-09",
+    "eval_date_end": "2026-12-16",
+    "passed": true,
+    "violations": 0,
+    "checked_games": 235,
+    "checked_player_records": 7330,
+    "injury_rows": 3031,
+    "rows_at_10": 0
+  }
+}

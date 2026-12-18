@@ -1,0 +1,32 @@
+s5 2026-03-19 Russell Westbrook 31.75 DeMar DeRozan 23.25 True
+role 2026-03-19 Russell Westbrook 31.75 DeMar DeRozan 23.25 True
+s5 2026-04-08 Sam Merrill 13.5 Keon Ellis 10.25 False
+s5 2026-11-15 Josh Hart 13.25 Landry Shamet 30.5 False
+role 2026-11-18 Ausar Thompson 26.75 Daniss Jenkins 35.0 False
+s5 2026-11-18 Ajay Mitchell 32.5 Jared McCain 26.75 False
+role 2026-11-18 Ajay Mitchell 32.5 Jared McCain 26.75 False
+s5 2026-11-23 Anfernee Simons 3.0 Kentavious Caldwell-Pope 9.25 False
+role 2026-11-23 Anfernee Simons 3.0 Kentavious Caldwell-Pope 9.25 False
+role 2026-12-01 Donovan Mitchell 34.25 James Harden None True
+s5 2026-12-02 Collin Murray-Boyles None Allen Graves 46.5 False
+role 2026-12-02 Collin Murray-Boyles None Allen Graves 46.5 False
+s5 2026-12-07 Jamal Shead 19.75 Ja'Kobe Walter 13.0 False
+role 2026-12-07 Jamal Shead 19.75 Ja'Kobe Walter 13.0 False
+dev all starters 125 1.872 0.218
+dev all creator 15 -1.4667 -6.0
+dev all disagree 207 0.8213 -4.3092
+dev alert starters 30 1.9 2.0083
+dev alert creator 4 -10.0 -16.5625
+dev alert disagree 33 1.2727 -0.1894
+val all starters 7 4.7143 9.7143
+val all creator 2 -1.5 3.125
+val all disagree 37 2.2703 0.8446
+val alert starters 1 10.0 5.25
+val alert creator 0 None None
+val alert disagree 11 -1.7273 -0.1364
+cross all starters 26 2.2308 1.0192
+cross all creator 1 -1.0 -20.5
+cross all disagree 47 1.4255 -0.6011
+cross alert starters 2 0.0 -6.375
+cross alert creator 0 None None
+cross alert disagree 6 -0.3333 1.125

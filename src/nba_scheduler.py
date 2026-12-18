@@ -1,5 +1,5 @@
 """2KOL2「今日NBA」每日定时调度器：
-- 每天北京时间 09:00：默认自动更新北京时间次日（T+1，可配置）待预测比赛的伤病名单、近10场数据与最优阵容推荐
+- 每天北京时间 09:30：默认自动更新北京时间次日（T+1，可配置）待预测比赛的伤病名单、近10场数据与最优阵容推荐
 - 每天北京时间 10:00：独立检查虎扑赛前汇总发布，不阻塞游戏内提交
 - 每天北京时间 15:00：自动拉取当日（T）已完赛比赛的真实 Box Score，生成赛后数据复盘与理论最优对比
 
@@ -78,7 +78,7 @@ class DailyNbaScheduler:
                 results[key] = result
 
         if morning:
-            pred = parse_hhmm(str(sched.get("daily_time", "09:00")))
+            pred = parse_hhmm(str(sched.get("daily_time", "09:30")))
             if not hupu_only and sched.get("morning_check_session", True) and (
                 sched.get("official_games_only") or self.service.get_official_status().get("session_file_exists")
             ):
@@ -87,17 +87,19 @@ class DailyNbaScheduler:
             def forecast() -> dict:
                 if sched.get("official_games_only") and self.service.get_official_status().get("session_file_exists"):
                     try:
-                        sync_res = self.service.sync_official_games(slate_date=predict, refresh_now=True)
-                        if sync_res.get("official_games"):
-                            return {"refreshed": len(sync_res["official_games"]), "errors": []}
+                        self.service.sync_official_games(slate_date=predict, refresh_now=False, schedule_only=True)
                     except Exception:
                         pass  # 官方会话不可用时沿用本地已选场次
                 return self.service.refresh_date(slate_date=predict, only_selected=True,
                                                  trigger_type=f"scheduled_{pred[0]:02d}{pred[1]:02d}")
 
-            run(f"predict:{predict}:{pred}", forecast)
+            # 虎扑预热不可占用正式早班的滑动工资刷新。
+            prefix = "hupu_prepare" if hupu_only else "predict"
+            run(f"{prefix}:{predict}:{pred}", forecast)
             if hupu_only:
                 return results
+            if f"predict:{predict}:{pred}" in results:
+                self.service.save_morning_salaries(predict, now)
             yesterday = (now - timedelta(days=1)).date().isoformat()
             if sched.get("review_enabled", True) and sched.get("morning_review_enabled", True):
                 games = self.service.db.list_nba_slate_games(yesterday, only_selected=True)
@@ -118,7 +120,7 @@ class DailyNbaScheduler:
         return results
 
     def check_and_run_once(self) -> bool:
-        """检查当前时刻是否应触发 09:00 次日(T+1)推荐更新或 15:00 当日(T)赛后复盘；有任一触发则返回 True。"""
+        """检查当前时刻是否应触发 09:30 次日(T+1)推荐更新或 15:00 当日(T)赛后复盘；有任一触发则返回 True。"""
         cfg = self.service.get_config()
         sched = cfg.get("schedule", {})
         tz_offset = int(sched.get("timezone_offset_hours", 8))
@@ -152,7 +154,7 @@ class DailyNbaScheduler:
                             lambda day=day, key=key: self.service.refresh_game(day, key, check_starters=True),
                         )
 
-        pred = parse_hhmm(str(sched.get("daily_time", "09:00")))
+        pred = parse_hhmm(str(sched.get("daily_time", "09:30")))
         morning_due = sched.get("enabled", True) and (now.hour, now.minute) >= pred
         if morning_due:
             ran_any = bool(self.run_daily_batch(now, morning=True)) or ran_any

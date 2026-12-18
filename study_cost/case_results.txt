@@ -1,0 +1,5 @@
+card [('half', 'Aaron Wiggins', 'Christian Braun'), ('model', 'Aaron Wiggins', 'Kingston Flemings'), ('model_risk', 'Aaron Wiggins', 'Kingston Flemings'), ('recover5', 'Aaron Wiggins', 'Christian Braun'), ('near_recover5', 'Aaron Wiggins', 'Christian Braun'), ('strong6', 'Aaron Wiggins', 'Kingston Flemings'), ('combo5', 'Aaron Wiggins', 'Kingston Flemings'), ('combo6', 'Aaron Wiggins', 'Kingston Flemings')] [(4.71, 1.6223)]
+case10 [('model', 'Aaron Wiggins', 'Christian Braun'), ('model_risk', 'Aaron Wiggins', 'Christian Braun'), ('strong6', 'Aaron Wiggins', 'Kingston Flemings'), ('combo6', 'Aaron Wiggins', 'Kingston Flemings'), ('half', 'Aaron Wiggins', 'Christian Braun'), ('recover5', 'Aaron Wiggins', 'Christian Braun'), ('near_recover5', 'Aaron Wiggins', 'Christian Braun')] [(5.28, 1.1465)]
+2406 [-3.85712801 -1.66802856 -0.29032506 -0.28957889 -0.57282252 -0.52448426
+  0.85615292  0.38381948  1.222445   -0.04193145 -0.11423139 -0.30948328
+  0.03554213 -0.27798382  0.31266976]

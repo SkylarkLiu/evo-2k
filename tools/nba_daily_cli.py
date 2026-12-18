@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evo-2K「今日NBA」命令行工具（支持设置今日预测比赛、立即生成推荐、导出 macOS 09:00 定时任务）。
+"""Evo-2K「今日NBA」命令行工具（支持设置今日预测比赛、立即生成推荐、导出 macOS 09:30 定时任务）。
 
 常用示例：
   # 1. 告诉 Evo-2K 今天要预测哪几场比赛（支持中文队名 / 缩写）
@@ -12,13 +12,14 @@
   python3 tools/nba_daily_cli.py run --date 2026-12-16
   python3 tools/nba_daily_cli.py show --date 2026-12-16
 
-  # 4. 生成 macOS 每天早上 09:00 自动运行的 launchd plist 配置
+  # 4. 生成 macOS 每天早上 09:30 自动运行的 launchd plist 配置
   python3 tools/nba_daily_cli.py print-launchd
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import plistlib
 import sys
 from datetime import date, datetime, timedelta
@@ -101,7 +102,7 @@ def build_launchd_plist(task: str = "run") -> str:
         "Label": "com.evo2k.nba-daily" + suffix,
         "ProgramArguments": args,
         "WorkingDirectory": str(ROOT),
-        "StartCalendarInterval": {"Hour": {"review": 15, "hupu-job": 10}.get(task, 9), "Minute": 0},
+        "StartCalendarInterval": {"Hour": {"review": 15, "hupu-job": 10}.get(task, 9), "Minute": 30 if task in {"morning-job", "run"} else 0},
         "StandardOutPath": str(log_dir / f"nba_{task}.out.log"),
         "StandardErrorPath": str(log_dir / f"nba_{task}.err.log"),
     }
@@ -130,7 +131,8 @@ def main() -> None:
 
     p_rev.add_argument("--scheduled", action="store_true", help="执行午后联动复盘、补刷次日盘口并更新汇总")
     sub.add_parser("morning-job", help="执行官方登录态验证、次日预测、昨日复盘补检并输出虎扑早报")
-    p_sub = sub.add_parser("submit", help="10:00 自动同步官方赛程并提交最优阵容（券不足时默认用合同费自动购券）")
+    sub.add_parser("apply-news", help="从标准输入读取核查 JSON，重算两版阵容并更新汇总")
+    p_sub = sub.add_parser("submit", help="10:00 自动同步官方赛程并按各场设置提交阵容（券不足时默认用合同费自动购券）")
     p_sub.add_argument("--date", default=None, help="北京时间比赛日 YYYY-MM-DD（默认次日 T+1）")
     p_sub.add_argument("--no-auto-buy-ticket", action="store_true", help="禁用券不足时合同费自动购券")
     sub.add_parser("hupu-prepare", help="仅在北京时间 9 点时段更新虎扑定时发帖所需的预测")
@@ -143,7 +145,7 @@ def main() -> None:
 
     sub.add_parser("backtest", help="在本地复盘验证集上执行离线多策略回测对比")
 
-    p_ld = sub.add_parser("print-launchd", help="输出 macOS 每日 09:00 推荐 / 10:00 虎扑发帖 / 15:00 复盘的 launchd plist")
+    p_ld = sub.add_parser("print-launchd", help="输出 macOS 每日 09:30 推荐 / 10:00 虎扑发帖 / 15:00 复盘的 launchd plist")
     p_ld.add_argument("--task", choices=["run", "morning-job", "review", "hupu-prepare", "hupu-job"], default="run")
 
     args = parser.parse_args()
@@ -153,6 +155,11 @@ def main() -> None:
         return
     db = Storage()
     service = NbaDailyService(db)
+
+    if args.cmd == "apply-news":
+        from src.nba_news import publish_news
+        print(publish_news(service, json.load(sys.stdin)))
+        return
 
     if args.cmd == "hupu-prepare":
         results = DailyNbaScheduler(service).run_daily_batch(datetime.now(BJT), morning=True, hupu_only=True)
@@ -181,6 +188,17 @@ def main() -> None:
             f"（{'、'.join(res['submitted']) or '无'}）| 跳过已参与 {len(res['skipped'])} 场"
             f"（{'、'.join(res['skipped']) or '无'}）| 合同费购券 {res.get('tickets_bought', 0)} 张"
         )
+        audit = res.get("morning_salary_comparison") or {}
+        if audit.get("status") == "ok":
+            print(f"[09:30工资误差] 对齐 {audit['matched']} 人，一致 {audit['exact']} 人，偏差 {audit['mismatch']} 人，"
+                  f"平均绝对误差 {audit['mae']}，最大误差 {audit['max_abs_error']}，未匹配 {audit['unmatched']} 人")
+            print(f"工资对照文件 {audit['path']}")
+        elif audit:
+            print(audit.get("message", "早班工资对比未完成"))
+        for key, detail in res.get("details", {}).items():
+            print(f"{key} 已提交 {detail}")
+        if res.get("opted_out"):
+            print("按设置不提交 " + "、".join(res["opted_out"]))
         if res.get("session_expired"):
             print("⚠ 官方登录态已过期，请重新登录并运行：python3 tools/nba_official_sync.py --save-session", file=sys.stderr)
             sys.exit(2)
@@ -218,6 +236,14 @@ def main() -> None:
                     f"[⚠ 官方登录态{tag}] {sess.get('error') or '请重新登录并刷新本地会话'}\n",
                     file=sys.stderr,
                 )
+        if args.cmd == "morning-job":
+            forecast = next((v for k, v in results.items() if k.startswith("predict:")), None)
+            if forecast is None:
+                print("[工资] 本轮未重复刷新，使用已保存的预测，请核对更新时间")
+            else:
+                print(f"[工资] 双方最近 10 场已完赛常规赛滑动估算，缺阵计零，刷新成功 {forecast.get('refreshed', 0)} 场")
+                if forecast.get("errors"):
+                    print("⚠ 刷新失败的比赛可能沿用旧工资，请检查下方错误", file=sys.stderr)
         digest = results.get("digest", {}).get("text")
         print(digest or service.build_daily_hupu_digest(today, predict))
         pending = sum(r.get("pending", 0) for r in results.values())

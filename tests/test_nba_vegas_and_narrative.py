@@ -265,6 +265,221 @@ class PipelineTests(unittest.TestCase):
         return {p["player_id"]: dict(p, min=33, played=True, pts=20, actual_power=20, position=p["roster_pos"])
                 for p in roster()}
 
+    def test_morning_uses_rolling_salary_even_with_official_schedule(self):
+        from src.nba_rules import estimate_salary
+        self.add_game(self.tomorrow)
+        cfg = self.service.get_config()
+        cfg["schedule"].update(official_games_only=True, daily_time="09:30", morning_check_session=False)
+        raw = roster()
+        for p in raw:
+            p["team_l10_avg_power"] = 11
+            p["team_l10_games_played"] = 7
+        with (patch.object(self.service, "get_config", return_value=cfg),
+              patch.object(self.service, "get_official_status", return_value={"session_file_exists": True}),
+              patch.object(self.service, "sync_official_games", return_value={"official_games": [self.key]}) as sync,
+              patch("src.nba_service.fetch_league_injuries", return_value={}),
+              patch("src.nba_service.fetch_league_team_profiles", return_value={}),
+              patch("src.nba_service.fetch_game_raw_players", return_value=raw),
+              patch("src.nba_service.fetch_game_summary_context", return_value={}),
+              patch("src.nba_service.add_matchups")):
+            result = DailyNbaScheduler(self.service).run_daily_batch(self.now.replace(minute=30), morning=True)
+        sync.assert_called_once_with(slate_date=self.tomorrow, refresh_now=False, schedule_only=True)
+        self.assertEqual(result[f"predict:{self.tomorrow}:(9, 30)"]["refreshed"], 1)
+        self.assertTrue((self.folder / "digests" / f"salary_morning_{self.tomorrow}.json").is_file())
+        rec = self.db.get_nba_slate_game(self.tomorrow, self.key)["recommendation"]
+        for lu in rec["lineups"] + rec["strategies"]:
+            for slot in lu["slots"]:
+                self.assertEqual(slot["salary"], estimate_salary(11, 7, cfg["salary_model"]))
+
+    def test_panel_submits_exact_display_choice_and_rejects_stale_tabs(self):
+        from unittest.mock import Mock
+        from src.nba_hupu import lineup_choices, lineup_signature
+        from src.nba_diagnostics import attribution
+        import re
+        self.add_game(self.tomorrow)
+        raw = roster()
+        rec = self.service.optimize_raw_players(raw, self.tomorrow, self.key)
+        rec["fallback"] = dict(rec["lineups"][1], label="预留 1,000")
+        self.db.save_nba_game_recommendation(self.tomorrow, self.key, raw, rec)
+        app = create_app(storage=self.db)
+        web = app.test_client()
+        html = web.get("/nba-daily?date=" + self.tomorrow).get_data(as_text=True)
+        choices = lineup_choices(rec)
+        self.assertEqual(len(choices), 6)
+        tokens = re.findall(r'name="lineup_signature" value="([^"]+)"', html)
+        self.assertEqual(tokens, [lineup_signature(lu) for lu in choices for _ in range(2)])
+        cli = Mock()
+        cli.fetch_init_and_schedule.return_value = dict(tickets=2, today_matches=[
+            dict(dtDate=self.tomorrow, sAwayTeamName="掘金", sHomeTeamName="开拓者", contest_id="1", nba_match_id="2")])
+        cli.emit.return_value = dict(AwayTeamInfo=[
+            dict(data=dict(iPlayerId=str(100+i), sPlayerName=p["name"]),
+                 result=dict(jData=dict(iSalary=10000))) for i, p in enumerate(raw)])
+        cli.submit_lineup.return_value = {"message": "ok"}
+        url = "/nba-daily/submit-official"
+        form = dict(slate_date=self.tomorrow, game_key=self.key)
+        with patch("src.nba_service.OfficialReadonlyClient", return_value=cli), patch(
+            "src.nba_service.match_official_player", side_effect=lambda item, *a, **kw: raw[int(item["iPlayerId"])-100]
+        ):
+            for index, lu in enumerate(choices):
+                response = web.post(url, data=dict(form, lineup_index=index, lineup_signature=tokens[2*index], draft_only="1"))
+                self.assertIn("notice=", response.location)
+                args = cli.submit_lineup.call_args.kwargs
+                self.assertEqual(args["official_player_ids"], [str(100+int(p["player_id"])) for p in lu["slots"]])
+                self.assertEqual(args["captain_official_id"], next(
+                    str(100+int(p["player_id"])) for p in lu["slots"] if p["is_captain"]))
+                self.assertTrue(args["draft_only"])
+            cli.submit_lineup.reset_mock()
+            for index, token in [("bad", tokens[0]), (1, tokens[0]), (0, ""), (99, tokens[0])]:
+                self.assertIn("error=", web.post(url, data=dict(form, lineup_index=index, lineup_signature=token)).location)
+            cli.submit_lineup.assert_not_called()
+            index = next(i for i, lu in enumerate(choices) if lu["label"] == "冲榜")
+            web.post(url, data=dict(form, lineup_index=index, lineup_signature=tokens[2*index]))
+            self.assertFalse(cli.submit_lineup.call_args.kwargs["draft_only"])
+            snap = self.db.submission(self.tomorrow, self.key)
+            self.assertEqual(snap["selected_lineup"], choices[index])
+            self.assertEqual([p["player_id"] for p in snap["lineup"]["slots"]],
+                             [p["player_id"] for p in choices[index]["slots"]])
+            self.assertEqual(self.service.list_games_for_display(self.tomorrow)[0]["submitted_pick"], choices[index])
+            self.assertTrue(attribution(snap, dict(completed=True, players=self.players())))
+
+    def test_auto_plan_pins_people_follows_strategy_or_skips(self):
+        from unittest.mock import Mock
+        from src.nba_hupu import lineup_signature
+        self.add_game(self.tomorrow)
+        raw = roster()
+        rec = self.service.optimize_raw_players(raw, self.tomorrow, self.key)
+        self.db.save_nba_game_recommendation(self.tomorrow, self.key, raw, rec)
+        web = create_app(storage=self.db).test_client()
+        lu = next(lu for lu in rec["strategies"] if lu["label"] == "冲榜")
+        token = lineup_signature(lu)
+        def save(choice):
+            resp = web.post("/nba-daily/submit-plan", data=dict(
+                slate_date=self.tomorrow, game_key=self.key, choice=choice))
+            self.assertIn("notice=", resp.location)
+        self.assertIn("fixed:"+token, web.get("/nba-daily?date="+self.tomorrow).get_data(as_text=True))
+        cli = Mock()
+        cli.fetch_init_and_schedule.return_value = dict(tickets=0, today_matches=[
+            dict(dtDate=self.tomorrow, sAwayTeamName="掘金", sHomeTeamName="开拓者", contest_id="1", nba_match_id="2")])
+        def salaries(sal):
+            cli.emit.return_value = dict(AwayTeamInfo=[
+                dict(data=dict(iPlayerId=str(100+i), sPlayerName=p["name"]),
+                     result=dict(jData=dict(iSalary=sal))) for i, p in enumerate(raw)])
+        cli.submit_lineup.return_value = {"message": "ok"}
+        self.enterContext(patch("src.nba_service.match_official_player",
+                               side_effect=lambda item, *a, **kw: raw[int(item["iPlayerId"])-100]))
+        self.enterContext(patch.object(self.service, "sync_official_games",
+                         return_value=dict(slate_date=self.tomorrow, official_games=[self.key])))
+        def run():
+            return self.service.auto_submit_daily_optimal(self.tomorrow, client=cli, auto_buy_ticket=True)
+        save("skip")
+        self.assertEqual(run()["opted_out"], [self.key])
+        cli.fetch_init_and_schedule.assert_not_called()
+        save("default")
+        self.assertEqual(self.db.submit_plans(self.tomorrow), {})
+        save("follow:"+token)
+        self.assertEqual(self.db.submit_plans(self.tomorrow)[self.key]["label"], "冲榜")
+        self.assertEqual(self.db.submit_plans(self.today), {})
+        # 方案顺序改变后按名称跟随，不能依赖页面原先的索引。
+        swapped = dict(rec, strategies=list(reversed(rec["strategies"])))
+        self.db.save_nba_game_recommendation(self.tomorrow, self.key, raw, swapped)
+        salaries(18000)
+        with patch.object(self.db, "record_submission"), patch.object(self.service, "_save_official_status"):
+            self.assertEqual(run()["submitted"], [self.key])
+            self.assertEqual(cli.submit_lineup.call_args.kwargs["official_player_ids"],
+                             [str(100+int(p["player_id"])) for p in lu["slots"]])
+        cli.reset_mock()
+        changed = dict(rec, strategies=[])
+        self.db.save_nba_game_recommendation(self.tomorrow, self.key, raw, changed)
+        self.assertIn("不可用", run()["errors"][0])
+        self.db.save_nba_game_recommendation(self.tomorrow, self.key, raw, rec)
+        save("fixed:"+token)
+        self.assertIn("已锁定", web.get("/nba-daily?date="+self.tomorrow).get_data(as_text=True))
+        missing = [p for p in rec["available_players"] if p["player_id"] != lu["slots"][0]["player_id"]]
+        self.db.save_nba_game_recommendation(self.tomorrow, self.key, raw, dict(changed, available_players=missing))
+        self.assertIn("不可选", run()["errors"][0])
+        self.db.save_nba_game_recommendation(self.tomorrow, self.key, raw, changed)
+        salaries(21000)
+        self.assertIn("超帽", run()["errors"][0])
+        cli.buy_ticket_with_contract_fee.assert_not_called()
+        cli.submit_lineup.assert_not_called()
+        salaries(18000)
+        result = run()
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["submitted"], [self.key])
+        self.assertIn("锁定冲榜", result["details"][self.key])
+        args = cli.submit_lineup.call_args.kwargs
+        self.assertEqual(args["official_player_ids"], [str(100+int(p["player_id"])) for p in lu["slots"]])
+        self.assertEqual(args["captain_official_id"], next(
+            str(100+int(p["player_id"])) for p in lu["slots"] if p["is_captain"]))
+        with self.assertRaises(ValueError):
+            self.service.set_submit_plan(self.tomorrow, self.key, "skip")
+
+    def test_news_handoff_rebuilds_both_lineups_and_blocks_stale_submit(self):
+        from src.nba_news import publish_news
+        from unittest.mock import Mock
+        day = self.tomorrow
+        self.add_game(day)
+        raw = roster()
+        before = self.service.optimize_raw_players(raw, day, self.key)
+        self.db.save_nba_game_recommendation(day, self.key, raw, before)
+        self.enterContext(patch.object(self.service, "default_predict_date", return_value=day))
+        def both(rec):
+            return [rec["lineups"][0], next(x for x in rec["strategies"] if x["label"] == "冲榜")]
+        for lineup in both(before):
+            self.assertIn("4", [p["player_id"] for p in lineup["slots"]])
+        stamp = datetime.now(BJT).isoformat()
+        news = {"4": dict(status="out", team="DEN", reason="确认轮休", published_at=stamp,
+                          url="https://voice.hupu.com/bbs/123"),
+                "0": dict(status="limited", minutes=10, team="DEN", reason="限时10分钟",
+                          published_at=stamp, url="https://www.espn.com/nba/story/123")}
+        report = dict(slate_date=day, games={self.key: news})
+        publish_news(self.service, report)
+        for rec in (self.db.get_nba_slate_game(day, self.key)["recommendation"],
+                    self.service.optimize_raw_players(raw, day, self.key)):
+            self.assertEqual(rec["pregame_news"], news)
+            for lineup in both(rec):
+                self.assertNotIn("4", [p["player_id"] for p in lineup["slots"]])
+            limited = next(p for p in rec["available_players"] if p["player_id"] == "0")
+            self.assertLessEqual(limited["projected_minutes"], 10)
+        client = Mock()
+        client.fetch_init_and_schedule.return_value = dict(tickets=1, today_matches=[
+            dict(dtDate=day, sAwayTeamName="掘金", sHomeTeamName="开拓者", contest_id="1", nba_match_id="2")])
+        client.emit.return_value = dict(AwayTeamInfo=[
+            dict(data=dict(iPlayerId=str(100+i), sPlayerName=p["name"]),
+                 result=dict(jData=dict(iSalary=10000))) for i, p in enumerate(raw)])
+        client.submit_lineup.return_value = {"message": "ok"}
+        def refresh(**kwargs):
+            self.service.reoptimize_game_from_cache(day, self.key)
+            return dict(slate_date=day, official_games=[self.key])
+        with patch.object(self.service, "sync_official_games", side_effect=refresh), patch(
+            "src.nba_service.match_official_player", side_effect=lambda item, *a, **kw: raw[int(item["iPlayerId"])-100]
+        ):
+            result = self.service.auto_submit_daily_optimal(day, client=client)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["submitted"], [self.key])
+        payload = client.submit_lineup.call_args.kwargs
+        self.assertNotIn("104", payload["official_player_ids"])
+        self.assertNotEqual(payload["captain_official_id"], "104")
+        self.assertEqual(payload["official_player_ids"],
+                         [str(100+int(p["player_id"])) for p in rec["lineups"][0]["slots"]])
+        # If the official refresh retained an old recommendation, never buy a ticket for it.
+        self.db.save_nba_game_recommendation(day, self.key, raw, before)
+        client = Mock()
+        client.fetch_init_and_schedule.return_value = dict(tickets=0, today_matches=[
+            dict(dtDate=day, sAwayTeamName="掘金", sHomeTeamName="开拓者")])
+        with self.assertRaisesRegex(ValueError, "最新赛前风险"):
+            self.service.submit_game_lineup(day, self.key, auto_buy_ticket=True, client=client)
+        client.buy_ticket_with_contract_fee.assert_not_called()
+        client.submit_lineup.assert_not_called()
+        for item in (dict(team="POR"), dict(minutes=0), dict(published_at=self.now.isoformat()),
+                     dict(published_at=(datetime.now(BJT)-timedelta(hours=49)).isoformat())):
+            with self.assertRaises(ValueError):
+                publish_news(self.service, dict(slate_date=day, games={self.key: {"0": {**news["0"], **item}}}))
+        self.assertEqual(self.service.optimize_raw_players(raw, day, self.key)["pregame_news"], news)
+        publish_news(self.service, dict(slate_date=day, games={self.key: {}}))
+        self.assertEqual(self.db.get_nba_slate_game(day, self.key)["recommendation"]["lineups"][0]["slots"],
+                         before["lineups"][0]["slots"])
+
     def test_legacy_migration_and_non_destructive_upsert(self):
         legacy = self.folder / "legacy.db"
         with closing(sqlite3.connect(legacy)) as conn, conn:
@@ -468,7 +683,7 @@ class PipelineTests(unittest.TestCase):
     def test_launchd_and_offline_digest_cli(self):
         for task, hour in (("run", 9), ("morning-job", 9), ("review", 15)):
             config = plistlib.loads(nba_daily_cli.build_launchd_plist(task).encode())
-            self.assertEqual(config["StartCalendarInterval"], {"Hour": hour, "Minute": 0})
+            self.assertEqual(config["StartCalendarInterval"], {"Hour": hour, "Minute": 30 if hour == 9 else 0})
             self.assertIn(task, config["ProgramArguments"])
             if task == "review":
                 self.assertIn("--scheduled", config["ProgramArguments"])

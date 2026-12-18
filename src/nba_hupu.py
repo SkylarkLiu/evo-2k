@@ -28,6 +28,14 @@ def lineup_choices(rec: dict | None) -> list:
     return choices[:1] + (rec.get("strategies") or []) + fallback + choices[1:]
 
 
+def lineup_signature(lu: dict) -> str:
+    """Detect a stale tab even when a recalculation kept the same number of choices."""
+    slots = [(s.get("slot"), str(s.get("player_id")), bool(s.get("is_captain")), s.get("salary"))
+             for s in lu["slots"]]
+    payload = json.dumps([lu.get("label"), slots], ensure_ascii=False)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def share_choices(rec: dict) -> list[tuple[int, dict]]:
     """一键复制与分享严格只输出两套：推荐版（综合最优）与冲榜版（右尾 P90），不包含稳健/预留/备选。"""
     choices = lineup_choices(rec)

@@ -121,6 +121,9 @@ def minutes(rows, ret_factor, min_recent_weight=0.55, vegas_blowout_penalty=0.0)
                     base *= 1.0 - v_blow
                     ceiling = min(ceiling, max(base, ceiling * (1.0 - v_blow)))
                     tags[pid].insert(0, f"让分{abs_sp:g}打花缩时-{v_blow:.1%}")
+        if "minutes_cap" in r:
+            ceiling = min(ceiling, r["minutes_cap"])
+            tags[pid].insert(0, f"赛前限时≤{r['minutes_cap']}分钟")
         # 只对全队距 240 的实际缺口增时，不再把每名伤停球员的历史分钟累加。
         caps[pid] = max(0, round(ceiling * prob * 10))
         target[pid] = min(max(0.01, base * prob * 10), caps[pid])
@@ -128,7 +131,7 @@ def minutes(rows, ret_factor, min_recent_weight=0.55, vegas_blowout_penalty=0.0)
     if len(active) < 6:
         # 残缺名单不能凑满全场，只有近期出场的同位置队友缺阵才补位。
         for r in active:
-            if returning(r) or r.get("conditional_injury_limit"):
+            if returning(r) or r.get("conditional_injury_limit") or "minutes_cap" in r:
                 continue
             if any(
                 t["avail"] in ("OUT", "DOUBTFUL")
@@ -142,7 +145,7 @@ def minutes(rows, ret_factor, min_recent_weight=0.55, vegas_blowout_penalty=0.0)
     elif sum(caps.values()) < 2400:
         # 多名主力缺阵时适度放宽常规轮换的上限，始终保留复出与伤病限制。
         for r in active:
-            if not returning(r) and not r.get("conditional_injury_limit") and r["play_prob"] == 1:
+            if not returning(r) and not r.get("conditional_injury_limit") and r["play_prob"] == 1 and "minutes_cap" not in r:
                 caps[r["pid"]] = 400
     goal = min(2400, sum(caps.values())) if len(active) >= 6 else min(2400, round(sum(target.values())))
     if sum(target.values()) > goal:

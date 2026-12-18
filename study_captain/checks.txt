@@ -1,0 +1,45 @@
+dev injury sums [('single', -63.0), ('more_risk_slots', 7.25), ('other_slots', 38.0), ('fixed', -17.75), ('unlocked_base', 0), ('unlocked_bonus', 0.0), ('unlock', 0.0), ('free', -17.75)]
+dev role sums [('single', -22.25), ('more_risk_slots', 0.0), ('other_slots', 42.5), ('fixed', 20.25), ('unlocked_base', -28.0), ('unlocked_bonus', -12.25), ('unlock', -40.25), ('free', -20.0)]
+val injury sums [('single', 21.0), ('more_risk_slots', -19.75), ('other_slots', -74.75), ('fixed', -73.5), ('unlocked_base', 55.0), ('unlocked_bonus', -11.625), ('unlock', 43.375), ('free', -30.125)]
+DET@MIN True 0.0 41.25 3.875 45.125
+DET@OKC True 0.0 13.75 -15.5 -1.75
+val role sums [('single', 21.0), ('more_risk_slots', 0.0), ('other_slots', -60.25), ('fixed', -39.25), ('unlocked_base', 0), ('unlocked_bonus', 0.0), ('unlock', 0.0), ('free', -39.25)]
+cross injury sums [('single', 19.25), ('more_risk_slots', -18.75), ('other_slots', 32.0), ('fixed', 32.5), ('unlocked_base', 148.75), ('unlocked_bonus', 30.5), ('unlock', 179.25), ('free', 211.75)]
+HOU@IND False 0.0 42.25 12.875 55.125
+DAL@UTA False 0.0 18.25 -0.25 18.0
+NYK@MIL False -1.5 88.25 17.875 104.625
+cross role sums [('single', 13.0), ('more_risk_slots', 0.0), ('other_slots', -4.25), ('fixed', 8.75), ('unlocked_base', 87.75), ('unlocked_bonus', 17.625), ('unlock', 105.375), ('free', 114.125)]
+DET@MIN Daniss Jenkins Jalen Duren 28.0 35.75 11.625 33.5
+DET@OKC Daniss Jenkins Jalen Duren 31.0 0 -46.5 44.75
+HOU@IND Alperen Sengun Pascal Siakam 16.25 42.0 38.625 16.5
+DAL@UTA Kyrie Irving Keyonte George 32.75 32.25 -0.75 18.75
+NYK@MIL Karl-Anthony Towns Tyler Herro 0 35.75 53.625 52.5
+val single [23, np.float64(0.913), np.float64(0.0), np.float64(2.3348)] 21.0 0.25
+val multi [23, np.float64(0.0543), np.float64(-2.275), np.float64(2.0209)] 1.25 -19.5
+val forced [23, np.float64(-2.2717), np.float64(-7.4432), np.float64(3.8378)] -52.25 -92.5
+val fixed [23, np.float64(-3.1957), np.float64(-8.5578), np.float64(2.272)] -73.5 -97.0
+val free [23, np.float64(-1.3098), np.float64(-7.6635), np.float64(6.5395)] -73.5 -75.25
+val more_risk_slots [219, np.float64(-0.0902), np.float64(-0.2933), np.float64(0.0)]
+val other_slots [219, np.float64(-0.3413), np.float64(-1.0199), np.float64(0.207)]
+val unlock [219, np.float64(0.1981), np.float64(-0.0229), np.float64(0.6833)]
+val unlocked_base [219, np.float64(0.2511), np.float64(0.0), np.float64(0.7334)]
+val unlocked_bonus [219, np.float64(-0.0531), np.float64(-0.2183), np.float64(0.051)]
+cross single [25, np.float64(0.77), np.float64(-1.9881), np.float64(3.2593)] 19.25 1.75
+cross multi [25, np.float64(0.02), np.float64(-2.544), np.float64(1.9741)] 0.5 -17.0
+cross forced [25, np.float64(-3.81), np.float64(-11.5362), np.float64(2.7101)] -95.25 -125.25
+cross fixed [25, np.float64(1.3), np.float64(-6.4307), np.float64(7.8913)] 32.5 -3.75
+cross free [25, np.float64(8.47), np.float64(-2.4079), np.float64(19.6505)] 211.75 107.125
+cross more_risk_slots [235, np.float64(-0.0798), np.float64(-0.2557), np.float64(0.0)]
+cross other_slots [235, np.float64(0.1362), np.float64(-0.3942), np.float64(0.7229)]
+cross unlock [235, np.float64(0.7628), np.float64(0.0), np.float64(1.8298)]
+cross unlocked_base [235, np.float64(0.633), np.float64(0.0), np.float64(1.5151)]
+cross unlocked_bonus [235, np.float64(0.1298), np.float64(-0.0022), np.float64(0.323)]
+dev played [('Peyton Watson', 34.0, 27.3, -43.5, True), ('Jordan Clarkson', 20.0, 24.4, 10.0, True), ('Collin Murray-Boyles', 15.0, 16.0, -0.5, True), ('Bub Carrington', 32.0, 36.5, 2.75, True), ('Simone Fontecchio', 24.0, 19.1, -30.5, False), ('Nique Clifford', 29.0, 27.0, -1.25, True)]
+val played [('Tyson Etienne', 0, 12.8, 0, False), ('Chaney Johnson', 16.0, 22.0, 13.75, True), ('Cormac Ryan', 34.0, 25.4, -13.5, True), ('Jaylen Clark', 12.0, 12.2, 20.75, True)]
+cross played [('Walter Clayton Jr.', 22.0, 19.4, 6.25, True), ('Reed Sheppard', 14.0, 20.7, 17.5, True), ('Mo Bamba', 29.0, 22.6, -21.75, False), ('Pacome Dadiet', 0, 11.2, 17.25, True)]
+single [1305, np.float64(-0.0174), np.float64(-0.118), np.float64(0.0715)] [454, np.float64(0.0887), np.float64(-0.0718), np.float64(0.2467)]
+multi [1305, np.float64(-0.0414), np.float64(-0.1402), np.float64(0.0461)] [454, np.float64(0.0039), np.float64(-0.1686), np.float64(0.1648)]
+forced [1305, np.float64(-0.4918), np.float64(-0.7761), np.float64(-0.2348)] [454, np.float64(-0.3249), np.float64(-0.8005), np.float64(0.1338)]
+fixed [1305, np.float64(-0.045), np.float64(-0.2609), np.float64(0.1718)] [454, np.float64(-0.0903), np.float64(-0.5941), np.float64(0.4294)]
+free [1305, np.float64(0.1256), np.float64(-0.1503), np.float64(0.4346)] [454, np.float64(0.4001), np.float64(-0.3012), np.float64(1.1624)]
+original captain retained with original five, ties favor incumbent: 1305

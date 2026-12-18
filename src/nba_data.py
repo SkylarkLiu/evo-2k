@@ -570,10 +570,15 @@ def fetch_team_recent_schedule_meta(
     exclude_event_id: str = "",
 ) -> tuple[list[str], str]:
     """拉取球队严格早于 cutoff_bjt 的最近 10 场已完赛比赛 event_id + 最近一场完赛北京时间日期。"""
+    done = _completed_team_schedule(team_espn_id, cutoff_bjt, exclude_event_id)
+    return [eid for _, eid in done[:10]], done[0][0].strftime("%Y-%m-%d") if done else ""
+
+
+def _completed_team_schedule(team_espn_id, cutoff_bjt, exclude_event_id):
     try:
         sch = http_get_json(f"{ESPN_BASE}/teams/{team_espn_id}/schedule?seasontype=2", timeout=10.0)
     except Exception:
-        return [], ""
+        return []
 
     ex_id = str(exclude_event_id or "").strip()
     done: list[tuple[datetime, str]] = []
@@ -593,8 +598,91 @@ def fetch_team_recent_schedule_meta(
         done.append((tip, ev_id))
 
     done.sort(key=lambda x: x[0], reverse=True)
-    ids = list(dict.fromkeys(eid for _, eid in done))[:10]
-    return ids, done[0][0].strftime("%Y-%m-%d") if done else ""
+    seen = set()
+    unique = []
+    for tip, eid in done:
+        if eid not in seen:
+            unique.append((tip, eid))
+            seen.add(eid)
+    return unique
+
+
+def _roster_moves(team, cutoff, oldest):
+    """Only use moves already announced at the forecast cutoff."""
+    manual = load_json_config("nba_roster_moves.json").get(team["abbr"], [])
+    try:
+        feed = http_get_json(f"{ESPN_BASE}/transactions?team={team['espn_id']}", timeout=6)
+        events = feed.get("transactions") or []
+    except (ValueError, OSError):
+        # Keep verified releases usable when ESPN cannot be reached.
+        events = []
+        print(f"[工资] {team['abbr']} ESPN 交易记录不可用，仅使用已核实的补充记录")
+    moves = []
+    for event in [*manual, *events]:
+        stamp = parse_utc_to_bjt(event.get("date") or "")
+        if not stamp or not oldest < stamp < cutoff:
+            continue
+        desc = str(event.get("description") or "")
+        # Match incoming names only. The other half of a trade lists outgoing players.
+        trade = re.match(r"Acquired (.+?) from (.+?)(?: in exchange| for |[.]$|$)", desc, re.I)
+        if trade:
+            source = trade.group(2).lower().removeprefix("the ").strip()
+            matches = [t for t in load_teams_catalog() if source in (
+                t["en"].lower(), t["abbr"].lower(), t["espn_abbr"].lower()
+            ) or t["en"].lower().startswith(source + " ")]
+            prior = matches[0] if len(matches) == 1 else None
+            if prior and prior["abbr"] != team["abbr"]:
+                moves.append((stamp, trade.group(1), prior))
+        elif re.match(r"Signed ", desc, re.I) and not re.search(r"extension|10-day", desc, re.I):
+            moves.append((stamp, desc[7:], None))
+    return sorted(moves, key=lambda m: m[0], reverse=True)
+
+
+def _salary_windows(team, players, schedule, cutoff, exclude_event_id):
+    """Keep the real team schedule for B2B/rotation. Only salaries follow roster tenure."""
+    if not schedule:
+        return
+    moves = _roster_moves(team, cutoff, schedule[:10][-1][0])
+    prior_schedules = {}
+    for player in players:
+        if player["team"] != team["abbr"]:
+            continue
+        name = position_name_key(player["name"])
+        if not name:
+            continue
+        for stamp, incoming, prior in moves:
+            if f" {name} " not in f" {position_name_key(incoming)} ":
+                continue
+            current_ids = [eid for tip, eid in schedule if tip >= stamp]
+            ids = current_ids[:]
+            if prior:
+                code = prior["abbr"]
+                if code not in prior_schedules:
+                    prior_schedules[code] = _completed_team_schedule(prior["espn_id"], cutoff, exclude_event_id)
+                old_ids = [eid for tip, eid in prior_schedules[code] if tip < stamp]
+                ids = list(dict.fromkeys(current_ids + old_ids))[:10]
+                if len(ids) < min(10, len(schedule)) or not old_ids:
+                    player["salary_window_warning"] = f"{code} 原队赛程不足，沿用现队窗口"
+                    print(f"[工资] {player['name']} {player['salary_window_warning']}")
+                    break
+                player["salary_previous_team"] = code
+            else:
+                # Mid-season signings: observed minimum until ten team games since signing.
+                player["salary_new_signing"] = True
+            player["salary_window_ids"] = ids
+            player["salary_move_at"] = stamp.isoformat()
+            break
+
+
+def apply_salary_window(player):
+    """Recompute only salary features from a captured log, keeping minutes and roles intact."""
+    ids = player.get("salary_window_ids")
+    if ids is None or not player.get("data_fetch_ok", True):
+        return
+    powers = {g["event_id"]: g["power"] for g in player["prior_log_14"] if g["event_id"] in ids}
+    player["salary_powers"] = powers
+    player["team_l10_games_played"] = len(powers)
+    player["team_l10_avg_power"] = 0.0 if player.get("salary_new_signing") else round(sum(powers.values()) / 10, 3)
 
 
 def fetch_player_l10_stats(
@@ -606,7 +694,7 @@ def fetch_player_l10_stats(
 ) -> dict[str, Any]:
     """拉取球员严格早于截止时间（cutoff_bjt / ref_date_bjt）的常规赛/季后赛战绩，同时计算：
     - l10_avg_power：球员自身近 10 场出战的场均战力（用于预测本场期望战力）
-    - team_l10_avg_power：球队近 10 场常规赛中该球员的总战力 ÷ 10（缺阵计 0，用于 2KOL2 工资公式）
+    - team_l10_avg_power：传入的在队期间近 10 场比赛中该球员的总战力 ÷ 10（缺阵计 0）
     - 严格上界过滤：所有开球时间 >= upper_dt 或等于 exclude_event_id 的场次均被剔除，杜绝未来泄露。
     """
     now_bjt = ref_date_bjt or datetime.now(BJT)
@@ -803,18 +891,14 @@ def fetch_game_raw_players(
     cutoff_str = eff_cutoff.strftime("%Y-%m-%d %H:%M:%S")
 
     base_players: list[dict[str, Any]] = []
-    team_l10_map: dict[str, set[str]] = {}
     team_b2b_map: dict[str, bool] = {}
     for side_tag, tinfo in (("away", away_info), ("home", home_info)):
         tid = str(tinfo["espn_id"])
-        ev_ids, last_dt = fetch_team_recent_schedule_meta(
-            tid,
-            cutoff_bjt=eff_cutoff,
-            exclude_event_id=exclude_event_id,
-        )
+        schedule = _completed_team_schedule(tid, eff_cutoff, exclude_event_id)
+        ev_ids = [eid for _, eid in schedule[:10]]
+        last_dt = schedule[0][0].date().isoformat() if schedule else ""
         if not ev_ids:
             raise ValueError(f"{tinfo['abbr']} 近十场完赛记录暂不可用，保留上次工资并等待刷新")
-        team_l10_map[tinfo["abbr"]] = set(ev_ids)
         is_b2b = False
         if last_dt:
             try:
@@ -911,6 +995,8 @@ def fetch_game_raw_players(
                 }
             )
 
+        _salary_windows(tinfo, base_players, schedule, eff_cutoff, exclude_event_id)
+
     # 并发拉取近 10 场战绩（严格截断于 eff_cutoff 之前）
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         fut_map = {
@@ -918,7 +1004,7 @@ def fetch_game_raw_players(
                 fetch_player_l10_stats,
                 p["player_id"],
                 now_bjt,
-                team_l10_map.get(p["team"]),
+                set(p["team_last10_ids"]),
                 eff_cutoff,
                 exclude_event_id,
             ): p
@@ -946,6 +1032,8 @@ def fetch_game_raw_players(
                     }
                 )
 
+    for player in base_players:
+        apply_salary_window(player)
     return base_players
 
 

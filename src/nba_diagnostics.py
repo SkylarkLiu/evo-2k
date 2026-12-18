@@ -155,7 +155,7 @@ def attribution(snap, box):
     if not snap or not box.get("completed") or not box.get("players"):
         return None
     rec = snap["rec"]
-    lu = rec["lineups"][snap.get("index", 0)]
+    lu = snap.get("selected_lineup") or rec["lineups"][snap.get("index", 0)]
     players = {p["player_id"]: p for p in rec["available_players"]}
     rows = []
     for slot in lu["slots"]:

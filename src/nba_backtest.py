@@ -147,7 +147,8 @@ def strip_target_game_from_pregame_players(
                 p["last_game_date"] = str(prior_10[0].get("date") or "")
 
                 # 若快照记录了球队近 10 场 ID，先移除本场；若 prior_all 有被挤出的第 10 场则优先补算
-                team_ids = [eid for eid in (p.get("team_last10_ids") or []) if str(eid) != ev_id]
+                window = p.get("salary_window_ids", p.get("team_last10_ids") or [])
+                team_ids = [eid for eid in window if str(eid) != ev_id]
                 if team_ids:
                     matched = [g for g in prior_all if str(g.get("event_id", "")) in set(team_ids)]
                     p["team_l10_games_played"] = len(matched)
@@ -166,6 +167,8 @@ def strip_target_game_from_pregame_players(
                 p["team_l10_avg_power"] = 0.0
                 p["team_l10_games_played"] = 0
                 p["recent_games_14d"] = 0
+        if p.get("salary_new_signing"):
+            p["team_l10_avg_power"] = 0.0
         cleaned.append(p)
 
     was_strict = (not leaked_any) and has_any_log

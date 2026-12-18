@@ -41,6 +41,9 @@ from .nba_operators import resolve_effective_operators
 from .nba_rules import (
     DEFAULT_SALARY_MODEL,
     PlayerCandidate,
+    SLOT_ROLE,
+    _build_recommended_lineup,
+    validate_lineup,
     add_rolling_salaries,
     build_game_review,
     build_strategy_candidates,
@@ -73,6 +76,8 @@ from .nba_official_client import (
 )
 from .storage import Storage
 from .nba_strategy import strategy_lineups
+from .nba_hupu import lineup_choices, lineup_signature
+from .nba_news import read_news
 
 
 class NbaDailyService:
@@ -168,6 +173,7 @@ class NbaDailyService:
                     and p["captured_at"] <= rec["generated_at"] < stamp
                     and all(str(g.get("event_id")) != str(event) for g in p.get("l10_log", []))
                     and str(event) not in map(str, p.get("team_last10_ids", []))
+                    and str(event) not in map(str, p.get("salary_window_ids", []))
                     for p in raw
                 )
             ):
@@ -256,7 +262,7 @@ class NbaDailyService:
                     submission = None
                 if submission:
                     game["submitted_at"] = submission["submitted_at"]
-                    game["submitted_pick"] = submission["rec"]["lineups"][submission["index"]]
+                    game["submitted_pick"] = submission.get("selected_lineup") or submission["rec"]["lineups"][submission["index"]]
                 if not review or not review.get("completed"):
                     rec_cfg = {**self.get_config(), **(rec.get("model_config") or {})}
                     rot_scenarios = None
@@ -439,6 +445,13 @@ class NbaDailyService:
         rules = conf.get("rules", {})
         injury_pol = conf.get("injury_policy", {})
         overrides = self.db.get_nba_player_overrides(slate_date=slate_date, game_key=game_key)
+        news = read_news(self.db, slate_date, game_key)
+        if news:
+            teams = {str(p["player_id"]): p["team"] for p in raw_players}
+            for pid, item in news.items():
+                if teams.get(pid) != item["team"]:
+                    raise ValueError(f"{game_key} 赛前风险球员 {pid} 与新名单不符，请复核")
+            raw_players = [dict(p, pregame_risk=news.get(str(p["player_id"]))) for p in raw_players]
         rotation_scenarios = {}
         candidates = self.build_candidates_from_raw(
             raw_players,
@@ -476,7 +489,8 @@ class NbaDailyService:
         strategy_lineups(result, [p for p in candidates if p.player_id in eligible], cap,
                          rules.get("captain_multiplier", 1.5), reserve, team_ctx,
                          rotation_scenarios=rotation_scenarios)
-        result["model_version"] = 4
+        result["pregame_news"] = news
+        result["model_version"] = 5
         result["model_config"] = {k:conf.get(k,{}) for k in ("rules","injury_policy","operators","salary_model")}
         result["injury_calibration"] = next((p["injury_calibration"] for p in raw_players if p.get("injury_calibration")), {})
         result["minutes"] = {team:round(sum(p.projected_minutes for p in candidates if p.team==team),1)
@@ -623,7 +637,7 @@ class NbaDailyService:
         only_selected: bool = True,
         trigger_type: str = "manual",
     ) -> dict[str, Any]:
-        """更新指定日期全部待预测比赛的阵容推荐（默认北京时间次日 T+1，供每天 09:00 定时任务调用）。"""
+        """更新指定日期全部待预测比赛的阵容推荐（默认北京时间次日 T+1，供每天 09:30 定时任务调用）。"""
         date_str = slate_date or self.default_predict_date()
         games = self.db.list_nba_slate_games(date_str, only_selected=only_selected)
 
@@ -710,6 +724,35 @@ class NbaDailyService:
             except Exception as exc:
                 errors.append(f"{key} {exc}")
         return {"refreshed": refreshed, "errors": errors}
+
+    def save_morning_salaries(self, day, now):
+        """保存早班估薪和原阵容，避免官方同步覆盖回测依据。"""
+        if now >= self.plan_deadline(day):
+            return
+        games = {}
+        for g in self.db.list_nba_slate_games(day, only_selected=True):
+            rec = g.get("recommendation") or {}
+            model = self.get_config().get("salary_model", {})
+            pool = [dict(p, salary=estimate_salary(float(p.get("team_l10_avg_power") or 0), model_cfg=model))
+                    for p in g.get("raw_players", [])]
+            if not pool:
+                continue
+            games[g["game_key"]] = {
+                "generated_at": rec.get("generated_at"),
+                "moves": {p["player_id"]: {k: p.get(k) for k in (
+                    "salary_move_at", "salary_previous_team", "salary_new_signing", "salary_window_ids",
+                    "salary_window_warning"
+                )} for p in g["raw_players"] if p.get("salary_move_at") or p.get("salary_window_warning")},
+                "players": {p["player_id"]: {k: p.get(k) for k in (
+                    "name", "name_cn", "team", "salary", "salary_source", "estimated_salary", "team_l10_avg_power",
+                    "team_last10_ids", "salary_window_ids", "salary_powers", "salary_move_at", "prior_log_14"
+                )} for p in pool},
+                "lineups": [{"label": lu["label"], "slots": lu["slots"]} for lu in lineup_choices(rec)],
+            }
+        path = self.db.db_path.parent / "digests" / f"salary_morning_{day}.json"
+        if games and not path.exists():
+            _atomic_write_json(path,
+                               dict(slate_date=day, saved_at=now.isoformat(), salary_model=self.get_config().get("salary_model", {}), games=games))
 
     def build_daily_hupu_digest(self, today_date: str, predict_date: str) -> str:
         """只读本地快照，原子替换当日文案，午后附上当日完赛结果。"""
@@ -1136,6 +1179,8 @@ class NbaDailyService:
         slate_date: str | None = None,
         refresh_now: bool = True,
         client: OfficialReadonlyClient | None = None,
+        *,
+        schedule_only: bool = False,
     ) -> dict[str, Any]:
         """通过方案 B 只读直连拉取官方今日NBA活动场次，仅勾选官方活动比赛并同步官方工资/位置。"""
         try:
@@ -1195,6 +1240,10 @@ class NbaDailyService:
         if official_keys:
             self.db.set_nba_slate_selection(target_date, official_keys)
 
+        if schedule_only:
+            # 早班只取对阵。此时球员池可能为空，工资由双方最新完赛窗口推算。
+            return {"slate_date": target_date, "official_games": official_keys}
+
         # 先刷新 ESPN 球员日志（如果尚未拉取或要求刷新）
         if refresh_now and official_keys:
             self.refresh_date(slate_date=target_date, only_selected=True, trigger_type="official_sync")
@@ -1243,8 +1292,16 @@ class NbaDailyService:
             )
 
         applied = None
+        morning_comparison = None
         salary_verification = None
         if pools:
+            from .nba_salary_audit import compare_morning_salaries
+            try:
+                morning_comparison = compare_morning_salaries(
+                    self.db.db_path.parent / "digests", target_date, pools, datetime.now(BJT).isoformat())
+            except (OSError, ValueError, TypeError) as exc:
+                morning_comparison = {"status": "error", "message": f"早班误差对比失败 {exc}"}
+            self._save_official_status({"morning_salary_comparison": morning_comparison})
             # 10:00 官方更新工资后，先用本地推算模型核验误差并记录，再按官方数据对齐
             v_report = verify_official_snapshot(
                 self.db,
@@ -1280,6 +1337,7 @@ class NbaDailyService:
             "official_games": official_keys,
             "open_today_count": len(official_today_map),
             "tickets": info.get("tickets", 0),
+            "morning_salary_comparison": morning_comparison,
             "salary_verification": salary_verification,
             "applied": applied,
         }
@@ -1340,6 +1398,58 @@ class NbaDailyService:
                 "errors": [msg],
             }
 
+    def plan_deadline(self, day):
+        schedule = self.get_config()["schedule"]
+        submit_day = date.fromisoformat(day) - timedelta(days=int(schedule.get("predict_day_offset", 1)))
+        from .nba_scheduler import parse_hhmm
+        hour, minute = parse_hhmm(schedule.get("auto_submit_time", "10:00"), (10, 0))
+        return datetime.combine(submit_day, datetime.min.time(), tzinfo=BJT).replace(hour=hour, minute=minute)
+
+    def set_submit_plan(self, day, key, choice):
+        game = self.db.get_nba_slate_game(day, key)
+        now = datetime.now(BJT)
+        meta = self.get_official_status()["matches_by_date"].get(day, {}).get(key, {})
+        if not game or game["game_state"] != "pre" or self.db.submission(day, key) or meta.get("already_submitted"):
+            raise ValueError("该场已参与或不在赛前，不能修改")
+        if now >= self.plan_deadline(day) or (self.deadline(game) and now >= self.deadline(game)):
+            raise ValueError("本场自动提交设置已截止")
+        mode, _, signature = choice.partition(":")
+        if choice == "default":
+            self.db.save_submit_plan(day, key, None)
+            return "跟随综合最优"
+        if choice == "skip":
+            plan = dict(mode=mode, title="本场不提交")
+        elif mode in ("follow", "fixed"):
+            lu = next((lu for lu in lineup_choices(game["recommendation"])
+                       if lineup_signature(lu) == signature), None)
+            if not lu:
+                raise ValueError("方案已更新，请刷新后重新选择")
+            plan = dict(mode=mode, label=lu["label"], title=("锁定" if mode == "fixed" else "跟随") + lu["label"])
+            if mode == "fixed":
+                plan["slots"] = [{k: p[k] for k in ("slot", "player_id", "name_cn", "is_captain")}
+                                 for p in lu["slots"]]
+        else:
+            raise ValueError("未知的自动提交选项")
+        self.db.save_submit_plan(day, key, plan)
+        return plan["title"]
+
+    def _fixed_lineup(self, rec, plan):
+        # Rebuild the pinned five with fresh salaries, eligibility and projections.
+        pool = {p["player_id"]: p for p in rec["available_players"]}
+        mapping = {}
+        for slot in plan["slots"]:
+            player = pool.get(slot["player_id"])
+            if not player:
+                raise ValueError(f"锁定球员 {slot['name_cn']} 已不可选，停止提交")
+            mapping[slot["slot"]] = PlayerCandidate(**player)
+        rules = self.get_config()["rules"]
+        errors = validate_lineup(mapping, salary_cap=rules["salary_cap"])
+        if errors:
+            raise ValueError("锁定阵容不可提交：" + "、".join(errors))
+        captain, = [p["slot"] for p in plan["slots"] if p["is_captain"]]
+        return _build_recommended_lineup(mapping, rules["salary_cap"], rules["captain_multiplier"],
+                                         1, plan["title"], chosen_captain=captain).to_dict()
+
     def submit_game_lineup(
         self,
         slate_date: str,
@@ -1348,20 +1458,14 @@ class NbaDailyService:
         draft_only: bool = False,
         auto_buy_ticket: bool = False,
         client: OfficialReadonlyClient | None = None,
+        expected_signature: str | None = None,
+        auto_plan: dict | None = None,
     ) -> dict[str, Any]:
         """将指定场次的推荐阵容提交到 2KOL2 官方「赛事经理」（或仅保存草稿）。"""
         game = self.db.get_nba_slate_game(slate_date, game_key)
         if not game:
             raise ValueError(f"未找到比赛：{slate_date} {game_key}")
         rec = game.get("recommendation") or {}
-        lineups = rec.get("lineups") or []
-        if not lineups or lineup_index < 0 or lineup_index >= len(lineups):
-            raise ValueError(f"{game_key} 尚无可用推荐阵容，请先刷新预测")
-        target_lu = lineups[lineup_index]
-        slots = target_lu.get("slots") or []
-        if len(slots) != 5:
-            raise ValueError("推荐阵容人数不足 5 人，拒绝提交")
-
         try:
             cli = client or OfficialReadonlyClient()
             info = cli.fetch_init_and_schedule()
@@ -1387,6 +1491,30 @@ class NbaDailyService:
                 "message": f"{game_key} 已在官方页面参与过，自动跳过重复提交",
             }
 
+        lineups = lineup_choices(rec)
+        if auto_plan and auto_plan["mode"] == "fixed":
+            target_lu = self._fixed_lineup(rec, auto_plan)
+            lineup_index = None
+        else:
+            if auto_plan:
+                if auto_plan["mode"] != "follow":
+                    raise ValueError("无效的自动提交设置")
+                lineup_index = next((i for i, lu in enumerate(lineups)
+                                     if lu["label"] == auto_plan["label"]), -1)
+            if not 0 <= lineup_index < len(lineups):
+                raise ValueError(f"{game_key} 所选方案不可用，请刷新后重新选择")
+            target_lu = lineups[lineup_index]
+        if expected_signature is not None and lineup_signature(target_lu) != expected_signature:
+            raise ValueError("所选阵容、队长或工资已更新，请刷新页面后重新确认")
+        slots = target_lu.get("slots") or []
+        if len(slots) != 5:
+            raise ValueError("推荐阵容人数不足 5 人，拒绝提交")
+
+        news = read_news(self.db, slate_date, game_key)
+        if news != rec.get("pregame_news", {}) or any(
+            news.get(str(slot["player_id"]), {}).get("status") in ("out", "doubtful") for slot in slots
+        ):
+            raise ValueError(f"{game_key} 阵容与最新赛前风险不一致，停止购券及提交，请重新计算")
         tickets = int(info.get("tickets", 0))
         if not draft_only and tickets < 1 and not auto_buy_ticket:
             raise OfficialApiError(
@@ -1431,6 +1559,11 @@ class NbaDailyService:
                 raise OfficialApiError(
                     f"球员 {s.get('name_cn') or s.get('name')} 无法映射到官方球员池 ID，已中止提交以防误选"
                 )
+            if off_info["iSalary"] <= 0:
+                raise OfficialApiError(f"{s['name_cn']} 官方工资缺失，停止提交")
+            roles = normalize_official_position(off_info["iPosition"])
+            if roles and SLOT_ROLE[s["slot"]] not in roles.split("/"):
+                raise OfficialApiError(f"{s['name_cn']} 官方位置不符，停止提交")
             official_pids.append(off_info["iPlayerId"])
             official_total_sal += int(off_info["iSalary"])
             if s.get("is_captain"):
@@ -1509,7 +1642,7 @@ class NbaDailyService:
             self.db.record_submission(slate_date, game_key, {
                 "event":str(game.get("espn_event_id") or ""),
                 "submitted_at":date_meta[game_key]["submitted_at"],
-                "index":lineup_index, "lineup":comp_lineup, "rec":rec,
+                "index":lineup_index, "selected_lineup":target_lu, "lineup":comp_lineup, "rec":rec,
                 "rules":(rec.get("model_config") or {}).get("rules") or self.get_config()["rules"],
                 "raw":raw_players, "official_pool":local_to_off,
             })
@@ -1535,7 +1668,7 @@ class NbaDailyService:
         auto_buy_ticket: bool | None = None,
         client: OfficialReadonlyClient | None = None,
     ) -> dict[str, Any]:
-        """每天 10:00 定时任务入口：先只读拉取官方场次并更新最优方案，再自动提交所有未参与的官方场次（券不足时可自动用合同费购券）。"""
+        """按日期和场次读取自动提交设置，未指定时跟随综合最优。"""
         target_date = slate_date or self.default_predict_date()
         eff_auto_buy = (
             bool(self.get_config().get("schedule", {}).get("auto_buy_ticket_enabled", True))
@@ -1574,12 +1707,20 @@ class NbaDailyService:
         errors: list[str] = []
         tickets_bought_total = 0
 
+        plans = self.db.submit_plans(actual_date)
+        opted_out = []
+        details = {}
         for gk in sync_res.get("official_games", []):
+            plan = plans.get(gk)
+            if plan and plan["mode"] == "skip":
+                opted_out.append(gk)
+                continue
             try:
                 res = self.submit_game_lineup(
                     actual_date,
                     gk,
                     lineup_index=0,
+                    auto_plan=plan,
                     draft_only=False,
                     auto_buy_ticket=eff_auto_buy,
                     client=cli,
@@ -1588,6 +1729,8 @@ class NbaDailyService:
                     skipped.append(gk)
                 else:
                     submitted.append(gk)
+                    mode = plan["title"] if plan else "跟随综合最优"
+                    details[gk] = f"{mode} · 队长 {res['captain']} · 官方工资 {res['official_total_salary']:,}"
                     tickets_bought_total += int(res.get("tickets_bought", 0))
             except SessionExpiredError as exc:
                 errors.append(f"登录态过期：{exc}")
@@ -1597,6 +1740,8 @@ class NbaDailyService:
 
         status = "ok" if not errors else ("partial" if submitted else "error")
         msg = f"自动提交 {len(submitted)} 场，跳过已参与 {len(skipped)} 场"
+        if opted_out:
+            msg += "，按设置不提交 " + "、".join(opted_out)
         if tickets_bought_total > 0:
             msg += f"，合同费购券 {tickets_bought_total} 张"
         if errors:
@@ -1606,6 +1751,9 @@ class NbaDailyService:
             "slate_date": actual_date,
             "submitted": submitted,
             "skipped": skipped,
+            "opted_out": opted_out,
+            "morning_salary_comparison": sync_res.get("morning_salary_comparison"),
+            "details": details,
             "tickets_bought": tickets_bought_total,
             "errors": errors,
             "session_expired": False,

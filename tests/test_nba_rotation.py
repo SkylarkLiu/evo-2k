@@ -27,6 +27,21 @@ def player(i, **kwargs):
 
 
 class RotationTests(unittest.TestCase):
+    def test_news_changes_probability_and_caps_every_rotation_draw(self):
+        import numpy as np
+        raw = [player(i) for i in range(10)]
+        raw[0]["pregame_risk"] = dict(status="watch", reason="背靠背轮休风险", minutes=12)
+        rotations = {}
+        candidates = build_strategy_candidates(raw, rotation_scenarios=rotations)
+        self.assertEqual(candidates[0].play_probability, .8)
+        self.assertLessEqual(candidates[0].projected_minutes, 9.6)
+        self.assertLess(candidates[0].expected_power, candidates[1].expected_power)
+        draws = rotations["DET"].sample_minutes(np.random.default_rng(123), 500)["0"]
+        self.assertEqual(draws.min(), 0)
+        self.assertGreater(draws.max(), 0)
+        self.assertLessEqual(draws.max(), 12)
+        self.assertEqual(build_strategy_candidates(raw, history_proxy_mode=True)[0].play_probability, 1)
+
     def test_budget_and_absence(self):
         raw = [player(i) for i in range(10)]
         normal = build_strategy_candidates(raw)
@@ -242,6 +257,7 @@ class TestDecisionModel(unittest.TestCase):
         from src.nba_official_client import OfficialApiError
 
         svc = self.service
+        self.enterContext(patch("src.nba_service.read_news", return_value={}))
         svc.db.get_nba_slate_game.return_value = dict(
             recommendation=self.rec, raw_players=self.raw, espn_event_id="123"
         )

@@ -73,6 +73,7 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
 
     app.jinja_env.globals["lineup_card_payload"] = nba_hupu.card_payload
     app.jinja_env.globals["lineup_choices"] = nba_hupu.lineup_choices
+    app.jinja_env.globals["lineup_signature"] = nba_hupu.lineup_signature
 
     @app.template_filter("cn_name")
     def _cn_name_filter(val: str | None) -> str:
@@ -390,8 +391,15 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
         all_games = nba_service.list_games_for_display(slate_date)
         official_status = nba_service.get_official_status()
         official_date_meta = (official_status.get("matches_by_date") or {}).get(slate_date) or {}
+        plans = db.submit_plans(slate_date)
+        plan_deadline = nba_service.plan_deadline(slate_date)
         for g in all_games:
             g["official_meta"] = official_date_meta.get(g["game_key"]) or {}
+            g["submit_plan"] = plans.get(g["game_key"], {})
+            g["plan_until"] = plan_deadline.strftime("%m-%d %H:%M")
+            g["can_plan"] = (datetime.now(BJT) < plan_deadline and not g["locked"]
+                             and g["game_state"] == "pre" and not g.get("submitted_at")
+                             and not g["official_meta"].get("already_submitted"))
             if g.get("review"):
                 g["model_hupu"] = build_model_review_hupu_summary(g)
 
@@ -684,7 +692,7 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
     def nba_daily_schedule():
         slate_date = (request.form.get("slate_date") or "").strip() or nba_service.default_predict_date()
         enabled = request.form.get("enabled") == "1"
-        daily_time = (request.form.get("daily_time") or "09:00").strip()
+        daily_time = (request.form.get("daily_time") or "09:30").strip()
         predict_day_offset = int(request.form.get("predict_day_offset") or 1)
         review_enabled = request.form.get("review_enabled") == "1"
         review_time = (request.form.get("review_time") or "15:00").strip()
@@ -727,7 +735,7 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
         )
         nba_service.reoptimize_date_from_cache(slate_date)
         day_lbl = "次日(T+1)" if predict_day_offset == 1 else "当日(T)"
-        submit_lbl = f" / 每日 {auto_submit_time} 自动提交最优" if auto_submit_enabled else ""
+        submit_lbl = f" / 每日 {auto_submit_time} 按各场设置自动提交" if auto_submit_enabled else ""
         return redirect(
             url_for(
                 "nba_daily",
@@ -901,20 +909,32 @@ def create_app(storage: Storage | None = None, start_scheduler: bool = False) ->
         except Exception as exc:
             return redirect(url_for("nba_profit", error=str(exc)))
 
+    @app.post("/nba-daily/submit-plan")
+    def nba_submit_plan():
+        day = request.form.get("slate_date", "")
+        key = request.form.get("game_key", "")
+        try:
+            title = nba_service.set_submit_plan(day, key, request.form.get("choice", ""))
+            result = {"notice": f"{key} 已保存本场自动提交设置 · {title}"}
+        except ValueError as exc:
+            result = {"error": str(exc)}
+        return redirect(url_for("nba_daily", date=day, _anchor="match-" + key, **result))
+
     @app.route("/nba-daily/submit-official", methods=["POST"])
     def nba_daily_submit_official():
         slate_date = (request.form.get("slate_date") or "").strip() or nba_service.default_predict_date()
         game_key = (request.form.get("game_key") or "").strip().upper()
         draft_only = request.form.get("draft_only") == "1"
         try:
-            lineup_index = int(request.form.get("lineup_index") or 0)
-        except ValueError:
-            lineup_index = 0
-        try:
+            index = request.form.get("lineup_index", "")
+            signature = request.form.get("lineup_signature")
+            if not index.isdecimal() or not signature:
+                raise ValueError("缺少有效的阵容选择，请刷新页面后重试")
             res = nba_service.submit_game_lineup(
                 slate_date=slate_date,
                 game_key=game_key,
-                lineup_index=lineup_index,
+                lineup_index=int(index),
+                expected_signature=signature,
                 draft_only=draft_only,
             )
             action_lbl = "暂存草稿" if draft_only else "正式提交"
@@ -1074,7 +1094,7 @@ def main() -> None:
     port = int(cfg.get("port", 18202))
     app = create_app(start_scheduler=True)
     print(f"Evo-2K 本地战绩面板已启动：http://{host}:{port}")
-    print(f"2KOL2 今日NBA 推荐页：http://{host}:{port}/nba-daily（每日 09:00 自动刷新）")
+    print(f"2KOL2 今日NBA 推荐页：http://{host}:{port}/nba-daily（每日 09:30 自动刷新）")
     app.run(host=host, port=port, debug=False)
 
 

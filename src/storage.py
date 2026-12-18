@@ -212,6 +212,11 @@ CREATE TABLE IF NOT EXISTS nba_validation_dataset (
     UNIQUE (slate_date, game_key)
 );
 
+CREATE TABLE IF NOT EXISTS nba_submit_plans (
+    slate_date TEXT NOT NULL, game_key TEXT NOT NULL, plan TEXT NOT NULL,
+    PRIMARY KEY(slate_date, game_key)
+);
+
 CREATE TABLE IF NOT EXISTS nba_submissions (
     slate_date TEXT NOT NULL, game_key TEXT NOT NULL, event TEXT NOT NULL,
     submitted_at TEXT NOT NULL, snapshot TEXT NOT NULL, uncertain TEXT NOT NULL,
@@ -1061,6 +1066,19 @@ class Storage:
                 (slate_date, game_key),
             )
             return cur.rowcount > 0
+
+    def submit_plans(self, day):
+        with self._connect() as conn:
+            return {key: json.loads(plan) for key, plan in conn.execute(
+                "SELECT game_key,plan FROM nba_submit_plans WHERE slate_date=?", (day,))}
+
+    def save_submit_plan(self, day, key, plan):
+        with self._connect() as conn:
+            if plan is None:
+                conn.execute("DELETE FROM nba_submit_plans WHERE slate_date=? AND game_key=?", (day, key))
+            else:
+                conn.execute("INSERT OR REPLACE INTO nba_submit_plans VALUES (?,?,?)",
+                             (day, key, json.dumps(plan, ensure_ascii=False)))
 
     def record_submission(self, day, key, snapshot):
         """同一场只记录首次成功提交，实盘阵容和预测依据一起落库。"""

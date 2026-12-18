@@ -150,6 +150,7 @@
         <input type="hidden" name="slate_date" value="{{ game_meta.slate_date }}">
         <input type="hidden" name="game_key" value="{{ game_meta.game_key }}">
         <input type="hidden" name="lineup_index" value="{{ lineup_index }}">
+      <input type="hidden" name="lineup_signature" value="{{ lineup_signature(lu) }}">
         <input type="hidden" name="draft_only" value="0">
         <button type="submit" class="btn btn-primary btn-sm" data-loading="正在校验官方池并提交阵容…">提交到官方活动</button>
       </form>
@@ -158,6 +159,7 @@
       <input type="hidden" name="slate_date" value="{{ game_meta.slate_date }}">
       <input type="hidden" name="game_key" value="{{ game_meta.game_key }}">
       <input type="hidden" name="lineup_index" value="{{ lineup_index }}">
+      <input type="hidden" name="lineup_signature" value="{{ lineup_signature(lu) }}">
       <input type="hidden" name="draft_only" value="1">
       <button type="submit" class="btn btn-sm" title="仅保存到官方草稿，不消耗竞猜券" data-loading="正在暂存草稿…">暂存官方草稿</button>
     </form>
@@ -450,7 +452,7 @@
     </div>
   </div>
 
-  <!-- 右侧：每日 09:00 推荐 & 15:00 复盘定时策略 -->
+  <!-- 右侧：每日 09:30 推荐 & 15:00 复盘定时策略 -->
   <div class="shell span-5 reveal" style="--i:2">
     <div class="core">
       <div class="card-head">
@@ -468,7 +470,7 @@
         <div class="field-grid" style="grid-template-columns: 1fr 1fr;">
           <label class="field">
             <span>每日推荐更新时间</span>
-            <input type="text" name="daily_time" value="{{ nba_cfg.schedule.daily_time }}" placeholder="09:00">
+            <input type="text" name="daily_time" value="{{ nba_cfg.schedule.daily_time }}" placeholder="09:30">
           </label>
           <label class="field">
             <span>推荐目标日期</span>
@@ -498,7 +500,7 @@
           <label class="field"><span>当前自动提交状态</span><input type="text" value="{{ '已开启（每天 ' ~ nba_cfg.schedule.get('auto_submit_time', '10:00') ~ '）' if nba_cfg.schedule.get('auto_submit_enabled', false) else '未开启' }}" disabled></label>
         </div>
         <label class="check"><input type="checkbox" name="official_games_only" value="1" {{ 'checked' if nba_cfg.schedule.get('official_games_only', true) else '' }}>仅拉取并展示「今日NBA」官方活动中的比赛</label>
-        <label class="check"><input type="checkbox" name="auto_submit_enabled" value="1" {{ 'checked' if nba_cfg.schedule.get('auto_submit_enabled', false) else '' }}>每天固定 {{ nba_cfg.schedule.get('auto_submit_time', '10:00') }} 自动提交最优方案推荐（跳过已参与场次，券不足不自动买券）</label>
+        <label class="check"><input type="checkbox" name="auto_submit_enabled" value="1" {{ 'checked' if nba_cfg.schedule.get('auto_submit_enabled', false) else '' }}>每天固定 {{ nba_cfg.schedule.get('auto_submit_time', '10:00') }} 按各场设置自动提交（默认综合最优，已参与自动跳过）</label>
         <label class="check"><input type="checkbox" name="live_enabled" value="1" {{ 'checked' if nba_cfg.schedule.get('live_enabled',true) else '' }}>启用定时推荐时，在截止前 180 / 60 / 15 分钟刷新</label>
         <label class="check">
           <input type="checkbox" name="enabled" value="1" {{ 'checked' if nba_cfg.schedule.enabled else '' }}>
@@ -665,6 +667,40 @@
           {% if rec.lineups[0].remaining_cap < 1000 and not rec.fallback %}<p class="muted">没有可预留 1,000 的合法替换方案，请核对实盘工资。</p>{% endif %}
         {% endif %}
         {% set choices = lineup_choices(rec) %}
+        {% if g.can_plan %}
+        <form method="post" action="{{ url_for('nba_submit_plan') }}" class="nba-reason-bar" style="align-items:center; flex-wrap:wrap;">
+          <input type="hidden" name="slate_date" value="{{ slate_date }}">
+          <input type="hidden" name="game_key" value="{{ g.game_key }}">
+          <label class="nba-reason-tag" for="plan-{{ g.game_key }}">本场自动提交</label>
+          <strong>{{ g.submit_plan.title or '跟随综合最优' }}</strong>
+          <select id="plan-{{ g.game_key }}" name="choice" required style="width:auto; max-width:380px;">
+            <option value="" selected disabled>更改提交方式</option>
+            <option value="default">跟随综合最优（默认）</option>
+            {% if choices %}
+            <optgroup label="按实时工资重算，允许换人">
+              {% for lu in choices[1:] %}
+              <option value="follow:{{ lineup_signature(lu) }}">跟随{{ lu.label }}</option>
+              {% endfor %}
+            </optgroup>
+            <optgroup label="锁定当前五人和队长，不合规则跳过">
+              {% for lu in choices %}
+              <option value="fixed:{{ lineup_signature(lu) }}">锁定{{ lu.label }} · {{ lu.captain_name_cn }} · {{ '{:,}'.format(lu.total_salary) }}</option>
+              {% endfor %}
+            </optgroup>
+            {% endif %}
+            <option value="skip">本场不提交</option>
+          </select>
+          <button class="btn btn-sm btn-primary" type="submit">保存设置</button>
+          <span class="muted">{{ g.plan_until }} 前可改 · 仅本场有效</span>
+          {% if g.submit_plan.slots %}
+          <div style="flex-basis:100%">已锁定 {% for slot in g.submit_plan.slots %}{{ slot.name_cn }}{{ '（队长）' if slot.is_captain else '' }}{{ ' · ' if not loop.last else '' }}{% endfor %}</div>
+          {% endif %}
+        </form>
+        {% elif g.submitted_pick %}
+        <p class="muted">已提交 {{ g.submitted_pick.label }} · 队长 {{ g.submitted_pick.captain_name_cn }}</p>
+        {% elif g.submit_plan %}
+        <p class="muted">本场自动提交设置已截止 · {{ g.submit_plan.title }}</p>
+        {% endif %}
         <div class="nba-tabs" data-game-tabs="{{ g.game_key }}">
           {% if rev %}
             <button type="button" class="nba-tab-btn review-tab active" onclick="switchLineup('{{ g.game_key }}', 'lu-review', this)">

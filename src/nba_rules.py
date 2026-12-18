@@ -22,6 +22,7 @@ from functools import lru_cache
 from typing import Any
 
 from .nba_names import position_name_key
+from .nba_news import apply_news
 from .nba_operators import resolve_effective_operators
 from .nba_rotation import RotationScenario, WEIGHTS, minutes, rotation_probability, returning, stat_projection, teammate_effect
 from .paths import load_json_config
@@ -257,7 +258,8 @@ def add_rolling_salaries(board, raw_players, event_id, model):
             or row.get("status") == "无记录"
         ):
             continue
-        ids = list(dict.fromkeys(str(eid) for eid in p.get("team_last10_ids", []) if eid))
+        window = p.get("salary_window_ids", p.get("team_last10_ids", []))
+        ids = list(dict.fromkeys(str(eid) for eid in window if eid))
         if not ids or not event_id or str(event_id) in ids or row.get("salary") is None:
             continue
         powers = p.get("salary_powers")
@@ -265,11 +267,13 @@ def add_rolling_salaries(board, raw_players, event_id, model):
             powers = {str(g["event_id"]): g["power"] for g in p.get("prior_log_14", p.get("l10_log", []))}
         # 旧快照可能只保存部分日志，无法精确确定移出的分数时不推测。
         total = sum(powers.get(eid, 0) for eid in ids[:10])
-        if abs(total - p.get("team_l10_avg_power", 0) * 10) > 0.005:
+        if not p.get("salary_new_signing") and abs(total - p.get("team_l10_avg_power", 0) * 10) > 0.005:
             continue
         removed = powers.get(ids[9], 0) if len(ids) >= 10 else 0
         added = row.get("actual_power") or 0
         new_average = round((total - removed + added) / 10, 3)
+        if p.get("salary_new_signing") and len(ids) + 1 < 10:
+            new_average = 0.0
         salary = estimate_salary(new_average, model_cfg=model)
         row.update(
             next_salary=salary,
@@ -1311,6 +1315,8 @@ def build_strategy_candidates(
             bucket = (rp.get("injury_calibration") or {}).get(str(row["play_prob"]))
             if bucket and bucket["ready"]:
                 row["play_prob"] = bucket["probability"]
+        if not history_proxy_mode and rp.get("pregame_risk"):
+            apply_news(row, rp["pregame_risk"])
         parsed_rows.append(row)
         team_groups.setdefault(team_code, []).append(row)
 
@@ -1338,6 +1344,8 @@ def build_strategy_candidates(
         else:
             for r in t_rows:
                 m = r["play_prob"] * r["avg_min"] * (ret_factor if returning(r) else 1.0)
+                if "minutes_cap" in r:
+                    m = min(m, r["minutes_cap"] * r["play_prob"])
                 tgs = [f"复出限时×{ret_factor:.2f}"] if r["avail"] == "RETURNING" else []
                 minutes_map[r["pid"]] = (round(m, 1) if r["is_avail"] else 0.0, tgs)
 
@@ -1424,6 +1432,8 @@ def build_strategy_candidates(
                     tag_b2b = "⚠ 刚伤休复出+背靠背·防轮休"
                     if tag_b2b not in risk_alerts:
                         risk_alerts.append(tag_b2b)
+            if not history_proxy_mode and rp.get("pregame_risk"):
+                risk_alerts.insert(0, "⚠ 赛前核查：" + rp["pregame_risk"]["reason"])
             if risk_alerts:
                 f_tags = [*risk_alerts, *f_tags]
             if row["play_prob"] < 1:

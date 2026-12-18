@@ -308,7 +308,7 @@ class TestNbaOfficialSync(unittest.TestCase):
             self.assertIn("太阳 @ 活塞", html)
             self.assertNotIn("雄鹿 @ 火箭", html)
             self.assertIn("同步官方今日NBA活动比赛", html)
-            self.assertIn("自动提交最优方案推荐", html)
+            self.assertIn("按各场设置自动提交", html)
             self.assertNotIn("球员工资计算逻辑与公式", html)
             self.assertNotIn("实盘工资反推校准", html)
 

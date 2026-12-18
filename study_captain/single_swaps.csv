@@ -1,0 +1,15 @@
+﻿id,day,game,cut,group,out,in,expected_minutes,actual_minutes,out_score,in_score,delta,out_play,in_play
+401810115,2025-11-19,DEN@NOP,2025-11-19T10:00:00+08:00,dev,Peyton Watson,Jose Alvarado,27.3,34.0,55.5,12.0,-43.5,True,True
+401810140,2025-11-24,NYK@BKN,2025-11-24T10:00:00+08:00,dev,Jordan Clarkson,Egor Demin,24.4,20.0,11.5,21.5,10.0,True,True
+401839023,2025-12-15,TOR@MIA,2025-12-15T10:00:00+08:00,dev,Collin Murray-Boyles,Simone Fontecchio,16.0,15.0,13.0,12.5,-0.5,True,True
+401810500,2026-01-24,WAS@CHA,2026-01-24T10:00:00+08:00,dev,Bub Carrington,Tre Johnson,36.5,32.0,34.25,37.0,2.75,True,True
+401810504,2026-01-24,MIA@UTA,2026-01-24T10:00:00+08:00,dev,Simone Fontecchio,Kevin Love,19.1,24.0,30.5,0,-30.5,True,False
+401810562,2026-02-01,SAC@WAS,2026-02-01T10:00:00+08:00,dev,Nique Clifford,Jamir Watkins,27.0,29.0,19.25,18.0,-1.25,True,True
+401810871,2026-03-20,NYK@BKN,2026-03-20T10:00:00+08:00,val,Tyson Etienne,Terance Mann,12.8,0,0,0,0,False,False
+401810888,2026-03-22,BKN@SAC,2026-03-22T10:00:00+08:00,val,Chaney Johnson,Ziaire Williams,22.0,16.0,17.25,31.0,13.75,True,True
+401811034,2026-04-10,BKN@MIL,2026-04-10T10:00:00+08:00,val,Cormac Ryan,Ben Saraf,25.4,34.0,41.75,28.25,-13.5,True,True
+401811033,2026-04-10,MIN@HOU,2026-04-10T10:00:00+08:00,val,Jaylen Clark,Terrence Shannon Jr.,12.2,12.0,6.25,27.0,20.75,True,True
+401909978,2026-11-12,DAL@MIN,2026-11-12T10:00:00+08:00,cross,Walter Clayton Jr.,Terrence Shannon Jr.,19.4,22.0,9.75,16.0,6.25,True,True
+401909312,2026-11-20,HOU@DEN,2026-11-20T10:00:00+08:00,cross,Reed Sheppard,DeMar DeRozan,20.7,14.0,4.5,22.0,17.5,True,True
+401910044,2026-11-23,UTA@LAL,2026-11-23T10:00:00+08:00,cross,Mo Bamba,Jaxson Hayes,22.6,29.0,21.75,0,-21.75,True,False
+401910080,2026-12-02,NYK@MIL,2026-12-02T10:00:00+08:00,cross,Pacome Dadiet,Pete Nance,11.2,0,0,17.25,17.25,False,True

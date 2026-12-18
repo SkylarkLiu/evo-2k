@@ -1,0 +1,37 @@
+{
+  "2021": {
+    "games": 1080,
+    "rows": 28884,
+    "played": 23023,
+    "zero_minutes_points": 0,
+    "sha256": "f398beefbebe09e712dd0ce1369cfcee7ff6a93dd7fba4a115b1f618b31a2fc1"
+  },
+  "2022": {
+    "games": 1230,
+    "rows": 31330,
+    "played": 25995,
+    "zero_minutes_points": 0,
+    "sha256": "0e10c04c8236ed2d4bb17409b833ef7be44e1282c15e90c93197758bd36d9a94"
+  },
+  "2023": {
+    "games": 1230,
+    "rows": 31551,
+    "played": 25853,
+    "zero_minutes_points": 0,
+    "sha256": "15924f12cd5a1fe5ece50e5034e3e79622325f1aeaa8adec11f69d165d0a7b59"
+  },
+  "2024": {
+    "games": 1230,
+    "rows": 32500,
+    "played": 26347,
+    "zero_minutes_points": 0,
+    "sha256": "06627b0d97aacaca2822fa861de650e16bf7dd028e09228dfdac932fdb896a00"
+  },
+  "2025": {
+    "games": 1230,
+    "rows": 32582,
+    "played": 26251,
+    "zero_minutes_points": 0,
+    "sha256": "837625f4ded7db8126fdcea205cf18953244cc4919985885e18b71b57b2d63a9"
+  }
+}

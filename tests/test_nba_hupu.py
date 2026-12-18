@@ -109,7 +109,7 @@ class TestHupu(unittest.TestCase):
         self.assertEqual(cfg["StartCalendarInterval"], {"Hour": 10, "Minute": 0})
         self.assertEqual(cfg["ProgramArguments"][-1], "hupu-job")
 
-    def test_morning_prepare_reuses_forecast_only(self):
+    def test_morning_prepare_cannot_skip_salary_refresh(self):
         cfg = plistlib.loads(build_launchd_plist("hupu-prepare").encode())
         self.assertEqual(cfg["StartCalendarInterval"], {"Hour": 9, "Minute": 0})
         self.assertEqual(cfg["ProgramArguments"][-1], "hupu-prepare")
@@ -124,8 +124,9 @@ class TestHupu(unittest.TestCase):
             refresh.assert_not_called()
             self.service.update_config({"schedule": {"hupu_enabled": True}})
             self.assertTrue(scheduler.run_daily_batch(morning, morning=True, hupu_only=True))
-            scheduler.run_daily_batch(morning, morning=True)
-            refresh.assert_called_once()
+            scheduler.run_daily_batch(morning.replace(minute=30), morning=True)
+            scheduler.run_daily_batch(morning.replace(minute=31), morning=True)
+            self.assertEqual(refresh.call_count, 2)
             game_submit.assert_not_called()
             review.assert_not_called()
 
