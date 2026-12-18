@@ -1,0 +1,7 @@
+2021 Counter({('DNP_RECENT', False): 783, ('OUT', False): 428, ('ACTIVE', True): 53, ('QUESTIONABLE', True): 37, ('DOUBTFUL', False): 11})
+2022 Counter({('DNP_RECENT', False): 1196, ('OUT', False): 562, ('ACTIVE', True): 72, ('QUESTIONABLE', True): 24, ('DOUBTFUL', False): 7})
+2023 Counter({('DNP_RECENT', False): 867, ('OUT', False): 613, ('ACTIVE', True): 90, ('QUESTIONABLE', True): 34, ('DOUBTFUL', False): 6})
+2024 Counter({('DNP_RECENT', False): 1090, ('OUT', False): 630, ('ACTIVE', True): 75, ('QUESTIONABLE', True): 24, ('DOUBTFUL', False): 11})
+2025 Counter({('DNP_RECENT', False): 957, ('OUT', False): 672, ('ACTIVE', True): 84, ('QUESTIONABLE', True): 39, ('DOUBTFUL', False): 25})
+2027 Counter({('DNP_RECENT', False): 171, ('OUT', False): 143, ('QUESTIONABLE', True): 8, ('ACTIVE', True): 7, ('DOUBTFUL', False): 1})
+2026 Counter({('DNP_RECENT', False): 851, ('OUT', False): 531, ('ACTIVE', True): 58, ('QUESTIONABLE', True): 52, ('DOUBTFUL', False): 36})

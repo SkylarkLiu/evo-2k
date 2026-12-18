@@ -1,0 +1,1 @@
+window.EVO_BT_INDEX=[{"id":"roll","title":"七季滚动重训 · 校正收益归因","subtitle":"逐场向前验证的滚动训练，把「学习校正」的收益拆到具体特征与机制（2022–2027，5,558 场可评分）","order":10,"file":"roll.js","games":5558,"generated":"2026-12-18 16:07"},{"id":"reopt","title":"七季整套重解 · 冻结前三季模型","subtitle":"固定规则七季全量 + 前三季训练、后四季冻结验证（6,477 场可评分，留出 3,430 场）","order":20,"file":"reopt.js","games":6477,"generated":"2026-12-18 16:07"}];

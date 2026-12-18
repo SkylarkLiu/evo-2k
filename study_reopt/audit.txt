@@ -1,0 +1,18 @@
+year             13168104
+gid         2612928975129
+feasible             6477
+reports              9379
+options              5817
+scored               6477
+dtype: int64
+            size       mean      sum
+new_dnp_LU                          
+0              9  11.111111  100.000
+1             24   4.859375  116.625
+216.625 84.25 61.375
+            score   dnp
+rule                   
+LU     152.865525  1441
+U      152.802369  1428
+base   151.450401  1488
+fixed  152.653025  1456

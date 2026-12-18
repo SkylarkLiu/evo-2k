@@ -1,0 +1,4 @@
+features.pkl
+rollfit.pkl
+roll*.jsonl.gz
+__pycache__/

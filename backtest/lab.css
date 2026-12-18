@@ -1,0 +1,160 @@
+/* 回测工作台专用样式，基础设计语言全部来自 ../panel/static/style.css */
+
+.bt-select,
+.bt-input {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 12px;
+  outline: none;
+}
+
+.bt-input { min-width: 170px; }
+.bt-select { padding-right: 8px; cursor: pointer; }
+.bt-select:focus,
+.bt-input:focus { border-color: var(--red-2); }
+
+.bt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.bt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.3s var(--ease), background 0.3s var(--ease), border-color 0.3s var(--ease);
+}
+
+.bt-chip:hover { color: var(--text); }
+.bt-chip.on { color: var(--text); background: var(--surface-3); border-color: var(--line-2); }
+.bt-chip .dot { width: 8px; height: 8px; border-radius: 50%; }
+
+/* 方案对比表 */
+.bt-rule { display: flex; align-items: baseline; gap: 8px; }
+.bt-rule-name { font-weight: 600; }
+.bt-rule-key {
+  font-family: "Cascadia Mono", "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: var(--dim);
+}
+.bt-group {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.bt-star {
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+}
+.bt-star.on { color: var(--gold); }
+.bt-star:hover { color: var(--text); }
+
+.bt-ci { display: flex; align-items: center; gap: 8px; }
+.bt-ci svg { flex: none; }
+.bt-ci-num { font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+th.bt-sortable { cursor: pointer; }
+th.bt-sortable:hover { color: var(--text); }
+th.bt-sortable .arrow { margin-left: 4px; color: var(--red-2); }
+
+tr.bt-row { cursor: pointer; }
+tr.bt-row.sig-pos td:first-child { box-shadow: inset 3px 0 0 var(--win); }
+tr.bt-row.sig-neg td:first-child { box-shadow: inset 3px 0 0 var(--loss); }
+
+/* 图表 */
+.bt-chart { margin: 6px 0 12px; }
+.bt-chart svg { width: 100%; height: auto; display: block; }
+.bt-chart-title {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 4px 0 6px;
+  letter-spacing: 0.04em;
+}
+
+/* 逐场明细 */
+.bt-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bt-line { font-size: 12px; line-height: 1.5; white-space: normal; }
+.bt-line .cap { color: var(--gold); font-weight: 700; }
+.bt-line .drop { color: var(--loss); }
+.bt-line .add { color: var(--win); }
+
+tr.bt-detail > td {
+  background: var(--bg-2);
+  padding: 16px 18px;
+  white-space: normal;
+}
+
+.bt-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.bt-box {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 12px 14px;
+}
+
+.bt-box h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+}
+
+.bt-kv { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; padding: 3px 0; }
+.bt-kv span:first-child { color: var(--muted); white-space: nowrap; }
+.bt-kv span:last-child { text-align: right; }
+.bt-kv span:last-child { font-variant-numeric: tabular-nums; }
+
+/* 口径与结论 */
+.bt-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.bt-notes ul { margin: 0; padding-left: 18px; }
+.bt-notes li { font-size: 13px; color: var(--text-2); margin: 6px 0; line-height: 1.55; }
+.bt-notes .bt-box h4 { color: var(--text-2); }
+
+.bt-empty { padding: 26px 0; text-align: center; color: var(--muted); font-size: 13px; }
+
+#importFile + span { pointer-events: none; }
+
+@media (max-width: 900px) {
+  .main { padding: 24px 18px 60px; }
+  .page-title { font-size: 32px; }
+}

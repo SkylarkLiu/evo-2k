@@ -1,0 +1,3 @@
+# 由 pre.py 从 study_bounds 生成的中间缓存（单个 96–112 MB，超过 GitHub 单文件上限）
+p20*.pkl
+__pycache__/
